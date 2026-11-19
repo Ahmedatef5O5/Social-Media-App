@@ -11,17 +11,17 @@
     src="assets/docs/readme/social_mate_banner.png"
     alt="Social Mate — Connect · Share · Discover · Belong"
     width="100%"
-    style="width:100%; border-radius:16px; box-shadow:0 8px 32px rgba(0,0,0,0.25);"
+    style="width:100%; box-shadow:0 8px 32px rgba(0,0,0,0.25);"
   />
 </p>
 
-<h1 align="center">
+<h1 align="center" style="display:flex; align-items:center; justify-content:center; gap:8px;">
   <img
     src="assets/docs/readme/social_mate_logo.png"
     alt="Social Mate community illustration"
     width="52"
     height="52"
-    style="vertical-align:middle;"
+    style="display:block;"
   />
   Social Mate
 </h1>
@@ -183,7 +183,6 @@
     </td>
   </tr>
 </table>
-
 
 ## ✨ Features
 
