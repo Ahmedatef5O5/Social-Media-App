@@ -4446,6 +4446,30 @@ abstract class AppLocalizations {
   /// **'Could not create the pack, please try again.'**
   String get couldNotCreateThe;
 
+  /// No description provided for @addStickerImages.
+  ///
+  /// In en, this message translates to:
+  /// **'Add images'**
+  String get addStickerImages;
+
+  /// No description provided for @addStickerVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Add video'**
+  String get addStickerVideo;
+
+  /// No description provided for @videoStickerInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a playable MP4 or MOV video up to 45 seconds and 25 MB.'**
+  String get videoStickerInvalid;
+
+  /// No description provided for @stickerPackOutcomeUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'The pack may have been created. Check your packs before trying again.'**
+  String get stickerPackOutcomeUnknown;
+
   /// No description provided for @youAlreadyOwn3.
   ///
   /// In en, this message translates to:
@@ -5387,6 +5411,144 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{actor} left the group'**
   String leftTheGroup(Object actor);
+
+  /// No description provided for @eventMemberAddedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You added {target}'**
+  String eventMemberAddedSelf(Object target);
+
+  /// No description provided for @eventMemberRemovedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You removed {target}'**
+  String eventMemberRemovedSelf(Object target);
+
+  /// No description provided for @eventMemberLeftSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You left the group'**
+  String get eventMemberLeftSelf;
+
+  /// No description provided for @eventMemberJoinedInvite.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} joined via invite link'**
+  String eventMemberJoinedInvite(Object actor);
+
+  /// No description provided for @eventMemberJoinedInviteSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You joined via invite link'**
+  String get eventMemberJoinedInviteSelf;
+
+  /// No description provided for @eventGroupNameChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} changed the group name to {value}'**
+  String eventGroupNameChanged(Object actor, Object value);
+
+  /// No description provided for @eventGroupNameChangedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You changed the group name to {value}'**
+  String eventGroupNameChangedSelf(Object value);
+
+  /// No description provided for @eventGroupTitleChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} changed the group title to {value}'**
+  String eventGroupTitleChanged(Object actor, Object value);
+
+  /// No description provided for @eventGroupTitleChangedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You changed the group title to {value}'**
+  String eventGroupTitleChangedSelf(Object value);
+
+  /// No description provided for @eventGroupTitleRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} removed the group title'**
+  String eventGroupTitleRemoved(Object actor);
+
+  /// No description provided for @eventGroupTitleRemovedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You removed the group title'**
+  String get eventGroupTitleRemovedSelf;
+
+  /// No description provided for @eventGroupAvatarChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} changed the group photo'**
+  String eventGroupAvatarChanged(Object actor);
+
+  /// No description provided for @eventGroupAvatarChangedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You changed the group photo'**
+  String get eventGroupAvatarChangedSelf;
+
+  /// No description provided for @eventGroupAvatarRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} removed the group photo'**
+  String eventGroupAvatarRemoved(Object actor);
+
+  /// No description provided for @eventGroupAvatarRemovedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You removed the group photo'**
+  String get eventGroupAvatarRemovedSelf;
+
+  /// No description provided for @eventAdminPromoted.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} made {target} an admin'**
+  String eventAdminPromoted(Object actor, Object target);
+
+  /// No description provided for @eventAdminPromotedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You made {target} an admin'**
+  String eventAdminPromotedSelf(Object target);
+
+  /// No description provided for @eventAdminDemoted.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} removed {target} as admin'**
+  String eventAdminDemoted(Object actor, Object target);
+
+  /// No description provided for @eventAdminDemotedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You removed {target} as admin'**
+  String eventAdminDemotedSelf(Object target);
+
+  /// No description provided for @eventWhoCanPostChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{actor} changed who can post to {value}'**
+  String eventWhoCanPostChanged(Object actor, Object value);
+
+  /// No description provided for @eventWhoCanPostChangedSelf.
+  ///
+  /// In en, this message translates to:
+  /// **'You changed who can post to {value}'**
+  String eventWhoCanPostChangedSelf(Object value);
+
+  /// No description provided for @eventOnlyOwner.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the owner'**
+  String get eventOnlyOwner;
+
+  /// No description provided for @groupActivityPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Group activity'**
+  String get groupActivityPreview;
 
   /// No description provided for @noMessagesYet2.
   ///
@@ -8265,6 +8427,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Join this group to comment and participate'**
   String get joinGroupToComment;
+
+  /// No description provided for @outgoingSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending…'**
+  String get outgoingSending;
+
+  /// No description provided for @outgoingOutcomeUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not confirm delivery. The message may have arrived.'**
+  String get outgoingOutcomeUnknown;
 }
 
 class _AppLocalizationsDelegate

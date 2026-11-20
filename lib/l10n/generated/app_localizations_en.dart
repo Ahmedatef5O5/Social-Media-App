@@ -2415,6 +2415,20 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not create the pack, please try again.';
 
   @override
+  String get addStickerImages => 'Add images';
+
+  @override
+  String get addStickerVideo => 'Add video';
+
+  @override
+  String get videoStickerInvalid =>
+      'Choose a playable MP4 or MOV video up to 45 seconds and 25 MB.';
+
+  @override
+  String get stickerPackOutcomeUnknown =>
+      'The pack may have been created. Check your packs before trying again.';
+
+  @override
   String get youAlreadyOwn3 =>
       'You already own 3 sticker packs — the maximum allowed. Remove one below to create a new pack.';
 
@@ -3048,6 +3062,107 @@ class AppLocalizationsEn extends AppLocalizations {
   String leftTheGroup(Object actor) {
     return '$actor left the group';
   }
+
+  @override
+  String eventMemberAddedSelf(Object target) {
+    return 'You added $target';
+  }
+
+  @override
+  String eventMemberRemovedSelf(Object target) {
+    return 'You removed $target';
+  }
+
+  @override
+  String get eventMemberLeftSelf => 'You left the group';
+
+  @override
+  String eventMemberJoinedInvite(Object actor) {
+    return '$actor joined via invite link';
+  }
+
+  @override
+  String get eventMemberJoinedInviteSelf => 'You joined via invite link';
+
+  @override
+  String eventGroupNameChanged(Object actor, Object value) {
+    return '$actor changed the group name to $value';
+  }
+
+  @override
+  String eventGroupNameChangedSelf(Object value) {
+    return 'You changed the group name to $value';
+  }
+
+  @override
+  String eventGroupTitleChanged(Object actor, Object value) {
+    return '$actor changed the group title to $value';
+  }
+
+  @override
+  String eventGroupTitleChangedSelf(Object value) {
+    return 'You changed the group title to $value';
+  }
+
+  @override
+  String eventGroupTitleRemoved(Object actor) {
+    return '$actor removed the group title';
+  }
+
+  @override
+  String get eventGroupTitleRemovedSelf => 'You removed the group title';
+
+  @override
+  String eventGroupAvatarChanged(Object actor) {
+    return '$actor changed the group photo';
+  }
+
+  @override
+  String get eventGroupAvatarChangedSelf => 'You changed the group photo';
+
+  @override
+  String eventGroupAvatarRemoved(Object actor) {
+    return '$actor removed the group photo';
+  }
+
+  @override
+  String get eventGroupAvatarRemovedSelf => 'You removed the group photo';
+
+  @override
+  String eventAdminPromoted(Object actor, Object target) {
+    return '$actor made $target an admin';
+  }
+
+  @override
+  String eventAdminPromotedSelf(Object target) {
+    return 'You made $target an admin';
+  }
+
+  @override
+  String eventAdminDemoted(Object actor, Object target) {
+    return '$actor removed $target as admin';
+  }
+
+  @override
+  String eventAdminDemotedSelf(Object target) {
+    return 'You removed $target as admin';
+  }
+
+  @override
+  String eventWhoCanPostChanged(Object actor, Object value) {
+    return '$actor changed who can post to $value';
+  }
+
+  @override
+  String eventWhoCanPostChangedSelf(Object value) {
+    return 'You changed who can post to $value';
+  }
+
+  @override
+  String get eventOnlyOwner => 'Only the owner';
+
+  @override
+  String get groupActivityPreview => 'Group activity';
 
   @override
   String get noMessagesYet2 => 'No messages yet';
@@ -4689,4 +4804,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get joinGroupToComment => 'Join this group to comment and participate';
+
+  @override
+  String get outgoingSending => 'Sending…';
+
+  @override
+  String get outgoingOutcomeUnknown =>
+      'Could not confirm delivery. The message may have arrived.';
 }

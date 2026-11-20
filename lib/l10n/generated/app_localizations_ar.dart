@@ -2394,6 +2394,20 @@ class AppLocalizationsAr extends AppLocalizations {
   String get couldNotCreateThe => 'تعذّر إنشاء الحزمة، حاول مرة أخرى.';
 
   @override
+  String get addStickerImages => 'إضافة صور';
+
+  @override
+  String get addStickerVideo => 'إضافة فيديو';
+
+  @override
+  String get videoStickerInvalid =>
+      'اختر فيديو MP4 أو MOV قابلًا للتشغيل، مدته حتى 45 ثانية وحجمه ضمن 25 ميجابايت.';
+
+  @override
+  String get stickerPackOutcomeUnknown =>
+      'ربما أُنشئت الحزمة. تحقق من حزمك قبل المحاولة مرة أخرى.';
+
+  @override
   String get youAlreadyOwn3 =>
       'تمتلك بالفعل 3 حزم ملصقات — وهو الحد الأقصى. احذف واحدة أدناه لإنشاء حزمة جديدة.';
 
@@ -3046,6 +3060,107 @@ class AppLocalizationsAr extends AppLocalizations {
   String leftTheGroup(Object actor) {
     return '$actor غادر المجموعة';
   }
+
+  @override
+  String eventMemberAddedSelf(Object target) {
+    return 'أضفت $target';
+  }
+
+  @override
+  String eventMemberRemovedSelf(Object target) {
+    return 'أزلت $target';
+  }
+
+  @override
+  String get eventMemberLeftSelf => 'غادرت المجموعة';
+
+  @override
+  String eventMemberJoinedInvite(Object actor) {
+    return 'انضم $actor عبر رابط الدعوة';
+  }
+
+  @override
+  String get eventMemberJoinedInviteSelf => 'انضممت عبر رابط الدعوة';
+
+  @override
+  String eventGroupNameChanged(Object actor, Object value) {
+    return 'غيّر $actor اسم المجموعة إلى $value';
+  }
+
+  @override
+  String eventGroupNameChangedSelf(Object value) {
+    return 'غيّرت اسم المجموعة إلى $value';
+  }
+
+  @override
+  String eventGroupTitleChanged(Object actor, Object value) {
+    return 'غيّر $actor عنوان المجموعة إلى $value';
+  }
+
+  @override
+  String eventGroupTitleChangedSelf(Object value) {
+    return 'غيّرت عنوان المجموعة إلى $value';
+  }
+
+  @override
+  String eventGroupTitleRemoved(Object actor) {
+    return 'أزال $actor عنوان المجموعة';
+  }
+
+  @override
+  String get eventGroupTitleRemovedSelf => 'أزلت عنوان المجموعة';
+
+  @override
+  String eventGroupAvatarChanged(Object actor) {
+    return 'غيّر $actor صورة المجموعة';
+  }
+
+  @override
+  String get eventGroupAvatarChangedSelf => 'غيّرت صورة المجموعة';
+
+  @override
+  String eventGroupAvatarRemoved(Object actor) {
+    return 'أزال $actor صورة المجموعة';
+  }
+
+  @override
+  String get eventGroupAvatarRemovedSelf => 'أزلت صورة المجموعة';
+
+  @override
+  String eventAdminPromoted(Object actor, Object target) {
+    return 'رقّى $actor $target إلى مشرف';
+  }
+
+  @override
+  String eventAdminPromotedSelf(Object target) {
+    return 'رقّيت $target إلى مشرف';
+  }
+
+  @override
+  String eventAdminDemoted(Object actor, Object target) {
+    return 'ألغى $actor صلاحيات الإشراف عن $target';
+  }
+
+  @override
+  String eventAdminDemotedSelf(Object target) {
+    return 'ألغيت صلاحيات الإشراف عن $target';
+  }
+
+  @override
+  String eventWhoCanPostChanged(Object actor, Object value) {
+    return 'غيّر $actor صلاحية النشر إلى $value';
+  }
+
+  @override
+  String eventWhoCanPostChangedSelf(Object value) {
+    return 'غيّرت صلاحية النشر إلى $value';
+  }
+
+  @override
+  String get eventOnlyOwner => 'المالك فقط';
+
+  @override
+  String get groupActivityPreview => 'نشاط المجموعة';
 
   @override
   String get noMessagesYet2 => 'لا توجد رسائل بعد';
@@ -4676,4 +4791,11 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get joinGroupToComment => 'انضم إلى المجموعة للمشاركة والتعليق';
+
+  @override
+  String get outgoingSending => 'جارٍ الإرسال…';
+
+  @override
+  String get outgoingOutcomeUnknown =>
+      'تعذّر تأكيد الإرسال. قد تكون الرسالة وصلت بالفعل.';
 }
