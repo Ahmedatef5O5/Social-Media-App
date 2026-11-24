@@ -3,6 +3,8 @@ import 'package:social_media_app/core/observability/crash_reporter.dart';
 import 'package:social_media_app/core/observability/error_category.dart';
 import 'package:social_media_app/core/observability/observability.dart';
 import 'package:social_media_app/core/observability/realtime_diagnostics.dart';
+import 'package:social_media_app/core/infrastructure/service_health_sample.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// PRIORITY: P0 — account isolation (V6 C-02, H-02/H-03).
 ///
@@ -87,6 +89,18 @@ void main() {
   });
 
   group('errors and reconnection', () {
+    test('timeout stays errored until a subscription actually recovers', () {
+      final transitions = <RealtimeHealthEventType>[];
+      diagnostics.healthListener = transitions.add;
+      addTearDown(() => diagnostics.healthListener = null);
+      diagnostics.onChannelCreated('t', ownerUserId: 'u1');
+      diagnostics.onChannelSubscribed('t');
+      diagnostics.onChannelError('t', RealtimeSubscribeStatus.timedOut, null);
+      expect(transitions.last, RealtimeHealthEventType.errored);
+      expect(diagnostics.recordFor('t')!.phase, ChannelPhase.errored);
+      diagnostics.onChannelSubscribed('t');
+      expect(transitions.last, RealtimeHealthEventType.reconnected);
+    });
     test('a channel error is reported with its topic and error count', () {
       diagnostics.onChannelCreated('t', ownerUserId: 'u1');
       diagnostics.onChannelError(

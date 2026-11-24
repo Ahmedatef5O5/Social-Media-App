@@ -13,6 +13,8 @@ class LocalSnapshotStore {
   bool _isInitialized = false;
 
   final Map<String, Object?> _decodedCache = {};
+  Future<void> _listWriteTail = Future<void>.value();
+  int _snapshotGeneration = 0;
   static const int _largePayloadWarningBytes = 200 * 1024;
 
   Future<void> init() async {
@@ -33,13 +35,19 @@ class LocalSnapshotStore {
 
   Future<void> saveList(String key, List<Map<String, dynamic>> items) async {
     if (!_isInitialized) return;
-    try {
-      await _box.put(key, jsonEncode(items));
-      _decodedCache[key] = items;
-    } catch (error, stackTrace) {
-      debugPrint('[LocalSnapshotStore] Failed to save "$key": $error');
-      debugPrintStack(stackTrace: stackTrace);
-    }
+    final generation = _snapshotGeneration;
+    final write = _listWriteTail.then((_) async {
+      if (generation != _snapshotGeneration) return;
+      try {
+        await _box.put(key, jsonEncode(items));
+        if (generation == _snapshotGeneration) _decodedCache[key] = items;
+      } catch (error, stackTrace) {
+        debugPrint('[LocalSnapshotStore] Failed to save "$key": $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
+    });
+    _listWriteTail = write;
+    await write;
   }
 
   List<Map<String, dynamic>> readList(String key) {
@@ -109,14 +117,21 @@ class LocalSnapshotStore {
   }
 
   Future<void> clearAll() async {
+    _snapshotGeneration++;
     if (!_isInitialized) return;
-    try {
-      _decodedCache.clear();
-      await _box.clear();
-    } catch (error, stackTrace) {
-      debugPrint('[LocalSnapshotStore] Failed to clear all snapshots: $error');
-      debugPrintStack(stackTrace: stackTrace);
-    }
+    _decodedCache.clear();
+    final clear = _listWriteTail.then((_) async {
+      try {
+        await _box.clear();
+      } catch (error, stackTrace) {
+        debugPrint(
+          '[LocalSnapshotStore] Failed to clear all snapshots: $error',
+        );
+        debugPrintStack(stackTrace: stackTrace);
+      }
+    });
+    _listWriteTail = clear;
+    await clear;
   }
 
   void _warnIfLarge(String key, String raw) {

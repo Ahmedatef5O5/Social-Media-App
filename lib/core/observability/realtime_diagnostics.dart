@@ -103,6 +103,7 @@ class RealtimeDiagnostics {
   /// Topics whose duplication has already been reported. Cleared per topic
   /// once the duplicate disappears, so a later recurrence is reported again.
   final Set<String> _reportedDuplicates = {};
+  Future<void>? _refreshInFlight;
 
   /// True while the pressure error has been sent and the count has not yet
   /// dropped back under [suspiciousChannelCount].
@@ -172,17 +173,28 @@ class RealtimeDiagnostics {
     record?.phase = ChannelPhase.errored;
     record?.errorCount++;
 
-    // 1000 (Normal Closure) and 1001 (Going Away / Reconnecting)
-    // are standard transient WebSocket lifecycle events and should not pollute Crashlytics.
-    final isTransientClose =
-        error is RealtimeCloseEvent &&
-        (error.code == 1000 || error.code == 1001);
+    final errorStr = error.toString().toLowerCase();
+    final isTokenExpired =
+        errorStr.contains('invalidjwttoken') || errorStr.contains('expired');
 
-    if (isTransientClose) {
+    // 1000 (Normal Closure), 1001 (Going Away), timedOut, and expired JWT
+    // are standard transient network events that should not pollute the Incident Center.
+    final isTransient =
+        (error is RealtimeCloseEvent &&
+            (error.code == 1000 || error.code == 1001)) ||
+        error == RealtimeSubscribeStatus.timedOut ||
+        errorStr.contains('timedout') ||
+        isTokenExpired;
+
+    if (isTransient) {
+      _emitHealth(RealtimeHealthEventType.errored);
       obs.breadcrumb(
-        'transient channel disconnect (code: ${error.code}): $topic',
+        'transient channel event ($error): $topic (attempt #${record?.errorCount ?? 0})',
         feature: 'realtime',
       );
+      if (isTokenExpired) {
+        unawaited(_refreshSessionOnce());
+      }
       return;
     }
 
@@ -196,6 +208,25 @@ class RealtimeDiagnostics {
       reason: 'topic=$topic errors=${record?.errorCount ?? 0}',
     );
   }
+
+  Future<void> _refreshSessionOnce() =>
+      _refreshInFlight ??=
+          (() async {
+            try {
+              await SupabaseProvider.auth.refreshSession();
+            } catch (error, stack) {
+              await obs.recordError(
+                error,
+                stack,
+                category: ErrorCategory.authentication,
+                feature: 'realtime',
+                operation: 'refresh_session',
+                fatal: false,
+              );
+            } finally {
+              _refreshInFlight = null;
+            }
+          })();
 
   void onChannelClosed(String topic) {
     final record = _channels[topic];

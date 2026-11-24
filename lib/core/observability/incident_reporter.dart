@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import '../services/active_screen_tracker.dart';
+import '../performance/session_manager.dart';
 import '../supabase/supabase_provider.dart';
 import 'build_info.dart';
 import 'crash_reporter.dart';
@@ -65,6 +66,7 @@ class IncidentReporter implements CrashReporter {
        _scheduler = scheduler ?? _timerScheduler,
        _throttle = throttle ?? FingerprintThrottle(now: now),
        _sessionId = sessionId ?? _newSessionId(),
+       _sessionIdInjected = sessionId != null,
        _platform = platform ?? _currentPlatform();
 
   /// Process-wide instance used by `app_bootstrap.dart`.
@@ -107,6 +109,7 @@ class IncidentReporter implements CrashReporter {
   final FlushScheduler _scheduler;
   final FingerprintThrottle _throttle;
   final String _sessionId;
+  final bool _sessionIdInjected;
   final String _platform;
 
   final List<_QueuedReport> _buffer = [];
@@ -385,7 +388,10 @@ class IncidentReporter implements CrashReporter {
       'app_version': BuildInfo.appVersion,
       'build_number': BuildInfo.buildNumber,
       'locale': _locale(),
-      'session_id': _sessionId,
+      'session_id':
+          _sessionIdInjected || SessionManager.instance.sessionId.isEmpty
+              ? _sessionId
+              : SessionManager.instance.sessionId,
       'occurred_at': _now().toUtc().toIso8601String(),
       if (rawStack != null && rawStack.trim().isNotEmpty)
         'stack_trace': TelemetryScrubber.scrub(rawStack, maxLength: 3000),

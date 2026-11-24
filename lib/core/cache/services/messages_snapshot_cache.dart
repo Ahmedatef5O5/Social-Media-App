@@ -14,11 +14,13 @@ class MessagesSnapshotCache<T> {
   });
 
   void persist(String key, List<T> messages) {
-    unawaited(
-      LocalSnapshotStore.instance.saveList(
-        key,
-        messages.take(maxCached).map(toCacheJson).toList(),
-      ),
+    unawaited(persistAndWait(key, messages));
+  }
+
+  Future<void> persistAndWait(String key, List<T> messages) {
+    return LocalSnapshotStore.instance.saveList(
+      key,
+      messages.take(maxCached).map(toCacheJson).toList(),
     );
   }
 

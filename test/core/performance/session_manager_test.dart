@@ -20,7 +20,7 @@ class Sent {
 /// stall ticker, startup frames.
 class Rig {
   Rig({InMemorySessionStore? store, this.signedIn = true, int idSeed = 0})
-      : store = store ?? InMemorySessionStore() {
+    : store = store ?? InMemorySessionStore() {
     startup = StartupTracker(scheduler: frames.add, stopwatch: () => _Sw());
     manager = SessionManager(
       store: this.store,
@@ -31,12 +31,20 @@ class Rig {
       idGenerator: () => 'id-${idSeed + (++counter)}',
       now: () => clock,
       isSignedIn: () => signedIn,
-      deviceMeta: () => {'app_version': '1.2.3', 'build_number': '7', 'platform': 'android'},
+      deviceMeta:
+          () => {
+            'app_version': '1.2.3',
+            'build_number': '7',
+            'platform': 'android',
+          },
       startup: startup,
       stallDetector: MainIsolateStallDetector(
         onStall: (_) => manager.markAnr(),
         now: () => clock,
-        scheduler: (i, cb) { stallTick = cb; return () => stallTick = null; },
+        scheduler: (i, cb) {
+          stallTick = cb;
+          return () => stallTick = null;
+        },
       ),
       enabled: true,
     );
@@ -65,26 +73,38 @@ class Rig {
     await settle();
   }
 
-  Map<String, dynamic> record() => jsonDecode(store.value!) as Map<String, dynamic>;
+  Map<String, dynamic> record() =>
+      jsonDecode(store.value!) as Map<String, dynamic>;
 }
 
 class _Sw implements Stopwatch {
-  @override void start() {}
-  @override void stop() {}
-  @override void reset() {}
-  @override Duration get elapsed => const Duration(milliseconds: 900);
-  @override int get elapsedMicroseconds => 900000;
-  @override int get elapsedMilliseconds => 900;
-  @override int get elapsedTicks => 900000;
-  @override int get frequency => 1000000;
-  @override bool get isRunning => false;
+  @override
+  void start() {}
+  @override
+  void stop() {}
+  @override
+  void reset() {}
+  @override
+  Duration get elapsed => const Duration(milliseconds: 900);
+  @override
+  int get elapsedMicroseconds => 900000;
+  @override
+  int get elapsedMilliseconds => 900;
+  @override
+  int get elapsedTicks => 900000;
+  @override
+  int get frequency => 1000000;
+  @override
+  bool get isRunning => false;
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   group('session id', () {
     test('is a valid RFC 4122 v4 UUID', () {
-      final re = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+      final re = RegExp(
+        r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+      );
       for (var i = 0; i < 200; i++) {
         expect(re.hasMatch(generateSessionId()), isTrue);
       }
@@ -98,20 +118,26 @@ void main() {
   });
 
   group('session ID rotation', () {
-    test('every app launch gets a NEW id (relaunch with the same store)', () async {
-      final store = InMemorySessionStore();
-      final a = Rig(store: store, idSeed: 0);
-      await a.manager.start();
-      await a.settle();
-      final first = a.manager.sessionId;
+    test(
+      'every app launch gets a NEW id (relaunch with the same store)',
+      () async {
+        final store = InMemorySessionStore();
+        final a = Rig(store: store, idSeed: 0);
+        await a.manager.start();
+        await a.settle();
+        final first = a.manager.sessionId;
 
-      final b = Rig(store: store, idSeed: 100); // new process, same persisted record
-      await b.manager.start();
-      await b.settle();
-      expect(b.manager.sessionId, isNot(first));
-      expect(first, 'id-1');
-      expect(b.manager.sessionId, 'id-101');
-    });
+        final b = Rig(
+          store: store,
+          idSeed: 100,
+        ); // new process, same persisted record
+        await b.manager.start();
+        await b.settle();
+        expect(b.manager.sessionId, isNot(first));
+        expect(first, 'id-1');
+        expect(b.manager.sessionId, 'id-101');
+      },
+    );
 
     test('start() is idempotent', () async {
       final r = Rig();
@@ -131,38 +157,46 @@ void main() {
       expect(r.manager.sessionId, 'id-1');
     });
 
-    test('>= 30 min in background rotates the id, ends the old session, measures a warm start', () async {
-      final r = Rig();
-      await r.manager.start();
-      await r.settle();
-      r.sent.clear();
+    test(
+      '>= 30 min in background rotates the id, ends the old session, measures a warm start',
+      () async {
+        final r = Rig();
+        await r.manager.start();
+        await r.settle();
+        r.sent.clear();
 
-      await r.lifecycle(AppLifecycleState.paused);
-      r.advance(const Duration(minutes: 31));
-      await r.lifecycle(AppLifecycleState.resumed);
+        await r.lifecycle(AppLifecycleState.paused);
+        r.advance(const Duration(minutes: 31));
+        await r.lifecycle(AppLifecycleState.resumed);
 
-      expect(r.manager.sessionId, 'id-2');
-      final ended = r.sent.where((s) => s.id == 'id-1' && s.meta['ended'] == true);
-      expect(ended.length, 1);
-      expect(r.sent.where((s) => s.id == 'id-2').length, greaterThan(0));
+        expect(r.manager.sessionId, 'id-2');
+        final ended = r.sent.where(
+          (s) => s.id == 'id-1' && s.meta['ended'] == true,
+        );
+        expect(ended.length, 1);
+        expect(r.sent.where((s) => s.id == 'id-2').length, greaterThan(0));
 
-      // the warm start of the new session is measured on the next frame
-      expect(r.frames.length, 1);
-      r.frames.single();
-      await r.settle();
-      final warm = r.sent.lastWhere((s) => s.id == 'id-2');
-      expect(warm.meta['startup_kind'], 'warm');
-      expect(warm.startupMs, 900);
-    });
+        // the warm start of the new session is measured on the next frame
+        expect(r.frames.length, 1);
+        r.frames.single();
+        await r.settle();
+        final warm = r.sent.lastWhere((s) => s.id == 'id-2');
+        expect(warm.meta['startup_kind'], 'warm');
+        expect(warm.startupMs, 900);
+      },
+    );
 
-    test('exactly 30 minutes in background already rotates (boundary)', () async {
-      final r = Rig();
-      await r.manager.start();
-      await r.lifecycle(AppLifecycleState.paused);
-      r.advance(const Duration(minutes: 30));
-      await r.lifecycle(AppLifecycleState.resumed);
-      expect(r.manager.sessionId, 'id-2');
-    });
+    test(
+      'exactly 30 minutes in background already rotates (boundary)',
+      () async {
+        final r = Rig();
+        await r.manager.start();
+        await r.lifecycle(AppLifecycleState.paused);
+        r.advance(const Duration(minutes: 30));
+        await r.lifecycle(AppLifecycleState.resumed);
+        expect(r.manager.sessionId, 'id-2');
+      },
+    );
 
     test('inactive (permission dialog) does not count as background', () async {
       final r = Rig();
@@ -180,35 +214,50 @@ void main() {
       await r.settle();
       expect(r.sent.length, 1);
       expect(r.sent.single.id, 'id-1');
-      expect(r.sent.single.meta, {'app_version': '1.2.3', 'build_number': '7', 'platform': 'android'});
+      expect(r.sent.single.meta, {
+        'app_version': '1.2.3',
+        'build_number': '7',
+        'platform': 'android',
+      });
       expect(r.sent.single.startupMs, isNull);
     });
 
     test('the cold start sample is sent with its kind', () async {
       final r = Rig();
       await r.manager.start();
-      r.manager.reportStartup(const StartupSample(StartupKind.cold, Duration(milliseconds: 1840)));
+      r.manager.reportStartup(
+        const StartupSample(StartupKind.cold, Duration(milliseconds: 1840)),
+      );
       await r.settle();
       final last = r.sent.last;
       expect(last.startupMs, 1840);
       expect(last.meta['startup_kind'], 'cold');
     });
 
-    test('a cold sample that arrives BEFORE start() is kept and applied', () async {
-      final r = Rig();
-      r.manager.reportStartup(const StartupSample(StartupKind.cold, Duration(milliseconds: 2100)));
-      expect(r.sent, isEmpty);
-      await r.manager.start();
-      await r.settle();
-      expect(r.sent.last.startupMs, 2100);
-      expect(r.sent.last.meta['startup_kind'], 'cold');
-    });
+    test(
+      'a cold sample that arrives BEFORE start() is kept and applied',
+      () async {
+        final r = Rig();
+        r.manager.reportStartup(
+          const StartupSample(StartupKind.cold, Duration(milliseconds: 2100)),
+        );
+        expect(r.sent, isEmpty);
+        await r.manager.start();
+        await r.settle();
+        expect(r.sent.last.startupMs, 2100);
+        expect(r.sent.last.meta['startup_kind'], 'cold');
+      },
+    );
 
     test('only the first startup sample of a session counts', () async {
       final r = Rig();
       await r.manager.start();
-      r.manager.reportStartup(const StartupSample(StartupKind.cold, Duration(milliseconds: 1000)));
-      r.manager.reportStartup(const StartupSample(StartupKind.warm, Duration(milliseconds: 50)));
+      r.manager.reportStartup(
+        const StartupSample(StartupKind.cold, Duration(milliseconds: 1000)),
+      );
+      r.manager.reportStartup(
+        const StartupSample(StartupKind.warm, Duration(milliseconds: 50)),
+      );
       await r.settle();
       expect(r.sent.last.startupMs, 1000);
     });
@@ -262,25 +311,28 @@ void main() {
       expect(r.manager.isDirty, isFalse);
     });
 
-    test('a failing transport leaves the session dirty and retries later', () async {
-      final r = Rig();
-      r.failTransport = true;
-      await r.manager.start();
-      await r.settle();
-      expect(r.manager.isDirty, isTrue);
-      r.failTransport = false;
-      await r.manager.syncNow();
-      expect(r.sent.length, 1);
-      expect(r.manager.isDirty, isFalse);
-    });
+    test(
+      'a failing transport leaves the session dirty and retries later',
+      () async {
+        final r = Rig();
+        r.failTransport = true;
+        await r.manager.start();
+        await r.settle();
+        expect(r.manager.isDirty, isTrue);
+        r.failTransport = false;
+        await r.manager.syncNow();
+        expect(r.sent.length, 1);
+        expect(r.manager.isDirty, isFalse);
+      },
+    );
 
     test('a change that arrives while a sync is running is not lost', () async {
       final r = Rig();
       await r.manager.start();
       await r.settle();
       r.sent.clear();
-      r.manager.markAnr();          // starts a sync
-      r.manager.markCrashed();      // arrives while it is in flight
+      r.manager.markAnr(); // starts a sync
+      r.manager.markCrashed(); // arrives while it is in flight
       await r.settle();
       final last = r.sent.last;
       expect(last.meta['anr'], true);
@@ -307,23 +359,29 @@ void main() {
   });
 
   group('crash detection', () {
-    test('previous process died in the FOREGROUND -> previous session reported as crashed', () async {
-      final store = InMemorySessionStore();
-      final a = Rig(store: store);
-      await a.manager.start();
-      await a.settle();
-      // process dies here: no pause, no cleanup
+    test(
+      'unclean foreground exit is not counted as a verified crash',
+      () async {
+        final store = InMemorySessionStore();
+        final a = Rig(store: store);
+        await a.manager.start();
+        await a.settle();
+        // process dies here: no pause, no cleanup
 
-      final b = Rig(store: store, idSeed: 100);
-      await b.manager.start();
-      await b.settle();
-      final prev = b.sent.firstWhere((s) => s.id == 'id-1');
-      expect(prev.meta['crashed'], true);
-      expect(prev.meta['crash_foreground'], true);
-      expect(prev.meta['ended'], true);
-      expect(b.sent.where((s) => s.id == 'id-101').length, 1);
-      expect(b.sent.any((s) => s.id == 'id-101' && s.meta.containsKey('crashed')), isFalse);
-    });
+        final b = Rig(store: store, idSeed: 100);
+        await b.manager.start();
+        await b.settle();
+        final prev = b.sent.firstWhere((s) => s.id == 'id-1');
+        expect(prev.meta.containsKey('crashed'), isFalse);
+        expect(prev.meta.containsKey('crash_foreground'), isFalse);
+        expect(prev.meta['ended'], true);
+        expect(b.sent.where((s) => s.id == 'id-101').length, 1);
+        expect(
+          b.sent.any((s) => s.id == 'id-101' && s.meta.containsKey('crashed')),
+          isFalse,
+        );
+      },
+    );
 
     test('previous process was killed in BACKGROUND -> NOT a crash', () async {
       final store = InMemorySessionStore();
@@ -338,40 +396,55 @@ void main() {
       expect(b.sent.where((s) => s.id == 'id-1'), isEmpty);
     });
 
-    test('a live crash that could not be delivered is reported on next launch', () async {
-      final store = InMemorySessionStore();
-      final a = Rig(store: store);
-      a.failTransport = true;
-      await a.manager.start();
-      a.manager.markCrashed();
-      await a.settle();
-      await a.lifecycle(AppLifecycleState.paused); // even if backgrounded afterwards
+    test(
+      'a live crash that could not be delivered is reported on next launch',
+      () async {
+        final store = InMemorySessionStore();
+        final a = Rig(store: store);
+        a.failTransport = true;
+        await a.manager.start();
+        a.manager.markCrashed();
+        await a.settle();
+        await a.lifecycle(
+          AppLifecycleState.paused,
+        ); // even if backgrounded afterwards
 
-      final b = Rig(store: store, idSeed: 100);
-      await b.manager.start();
-      await b.settle();
-      final prev = b.sent.firstWhere((s) => s.id == 'id-1');
-      expect(prev.meta['crashed'], true);
-    });
+        final b = Rig(store: store, idSeed: 100);
+        await b.manager.start();
+        await b.settle();
+        final prev = b.sent.firstWhere((s) => s.id == 'id-1');
+        expect(prev.meta['crashed'], true);
+      },
+    );
 
-    test('reports about previous sessions survive while signed out, then drain on sign-in', () async {
-      final store = InMemorySessionStore();
-      final a = Rig(store: store);
-      await a.manager.start();
-      await a.settle();
+    test(
+      'reports about previous sessions survive while signed out, then drain on sign-in',
+      () async {
+        final store = InMemorySessionStore();
+        final a = Rig(store: store);
+        await a.manager.start();
+        await a.settle();
 
-      final b = Rig(store: store, idSeed: 100, signedIn: false);
-      await b.manager.start();
-      await b.settle();
-      expect(b.sent, isEmpty);
-      expect(b.manager.pendingReports, 1);
+        final b = Rig(store: store, idSeed: 100, signedIn: false);
+        await b.manager.start();
+        await b.settle();
+        expect(b.sent, isEmpty);
+        expect(b.manager.pendingReports, 1);
 
-      final c = Rig(store: store, idSeed: 200, signedIn: true); // restart, now signed in
-      await c.manager.start();
-      await c.settle();
-      expect(c.sent.where((s) => s.id == 'id-1' && s.meta['crashed'] == true).length, 1);
-      expect(c.manager.pendingReports, 0);
-    });
+        final c = Rig(
+          store: store,
+          idSeed: 200,
+          signedIn: true,
+        ); // restart, now signed in
+        await c.manager.start();
+        await c.settle();
+        expect(
+          c.sent.where((s) => s.id == 'id-1' && s.meta['ended'] == true).length,
+          1,
+        );
+        expect(c.manager.pendingReports, 0);
+      },
+    );
 
     test('a corrupt persisted record never blocks startup', () async {
       final store = InMemorySessionStore()..value = '{not json';
@@ -393,15 +466,27 @@ void main() {
       expect(last.manager.pendingReports <= SessionManager.maxPending, isTrue);
     });
 
-    test('SessionCrashReporter: fatal -> crashed, non-fatal -> ignored', () async {
-      final r = Rig();
-      await r.manager.start();
-      final reporter = SessionCrashReporter(manager: r.manager);
-      await reporter.recordError(StateError('x'), null, category: ErrorCategory.handledException);
-      expect(r.manager.hasCrashed, isFalse);
-      await reporter.recordError(StateError('x'), null, category: ErrorCategory.fatalCrash, fatal: true);
-      expect(r.manager.hasCrashed, isTrue);
-    });
+    test(
+      'SessionCrashReporter: fatal -> crashed, non-fatal -> ignored',
+      () async {
+        final r = Rig();
+        await r.manager.start();
+        final reporter = SessionCrashReporter(manager: r.manager);
+        await reporter.recordError(
+          StateError('x'),
+          null,
+          category: ErrorCategory.handledException,
+        );
+        expect(r.manager.hasCrashed, isFalse);
+        await reporter.recordError(
+          StateError('x'),
+          null,
+          category: ErrorCategory.fatalCrash,
+          fatal: true,
+        );
+        expect(r.manager.hasCrashed, isTrue);
+      },
+    );
 
     test('markCrashed before start() is ignored (no session yet)', () {
       final r = Rig();
@@ -411,18 +496,21 @@ void main() {
   });
 
   group('ANR proxy (main isolate stall)', () {
-    test('a >= 5 s gap between ticks in foreground marks the session', () async {
-      final r = Rig();
-      await r.manager.start();
-      r.advance(const Duration(seconds: 1));
-      r.stallTick!();
-      expect(r.manager.hasAnr, isFalse);
-      r.advance(const Duration(seconds: 6)); // frozen UI
-      r.stallTick!();
-      expect(r.manager.hasAnr, isTrue);
-      await r.settle();
-      expect(r.sent.last.meta['anr'], true);
-    });
+    test(
+      'a >= 5 s gap between ticks in foreground marks the session',
+      () async {
+        final r = Rig();
+        await r.manager.start();
+        r.advance(const Duration(seconds: 1));
+        r.stallTick!();
+        expect(r.manager.hasAnr, isFalse);
+        r.advance(const Duration(seconds: 6)); // frozen UI
+        r.stallTick!();
+        expect(r.manager.hasAnr, isTrue);
+        await r.settle();
+        expect(r.sent.last.meta['anr'], true);
+      },
+    );
 
     test('4.9 s is not a stall', () async {
       final r = Rig();
@@ -450,12 +538,20 @@ void main() {
       final stalls = <Duration>[];
       late void Function() tick;
       final d = MainIsolateStallDetector(
-        onStall: stalls.add, now: () => now,
-        scheduler: (i, cb) { tick = cb; return () {}; });
+        onStall: stalls.add,
+        now: () => now,
+        scheduler: (i, cb) {
+          tick = cb;
+          return () {};
+        },
+      );
       d.start();
-      now = now.add(const Duration(seconds: 1)); tick();
-      now = now.add(const Duration(seconds: 7)); tick();
-      now = now.add(const Duration(seconds: 1)); tick();
+      now = now.add(const Duration(seconds: 1));
+      tick();
+      now = now.add(const Duration(seconds: 7));
+      tick();
+      now = now.add(const Duration(seconds: 1));
+      tick();
       expect(stalls, [const Duration(seconds: 7)]);
       d.stop();
       expect(d.isRunning, isFalse);

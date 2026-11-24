@@ -143,7 +143,11 @@ class _Pending {
   final int? startupMs;
   final Map<String, dynamic> meta;
 
-  Map<String, dynamic> toJson() => {'id': id, 'startup_ms': startupMs, 'meta': meta};
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'startup_ms': startupMs,
+    'meta': meta,
+  };
 
   static _Pending? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -400,7 +404,8 @@ class SessionManager with WidgetsBindingObserver {
         if (_version == v) _dirty = false; // else: changed meanwhile, loop
       }
     } catch (e) {
-      if (kDebugMode) debugPrint('🧭 SessionManager sync failed: ${e.runtimeType}');
+      if (kDebugMode)
+        debugPrint('🧭 SessionManager sync failed: ${e.runtimeType}');
     } finally {
       _syncing = false;
       _persist();
@@ -456,10 +461,13 @@ class SessionManager with WidgetsBindingObserver {
       final id = j['id'];
       if (id is! String || id.isEmpty) return;
       final wasForeground = j['fg'] == true;
-      final crashed = j['crashed'] == true || wasForeground;
+      // A foreground record left behind is an unclean exit, not proof of a
+      // crash (the OS may have killed the process). Only explicit fatal
+      // reports set the crash flag.
+      final crashed = j['crashed'] == true;
       final anr = j['anr'] == true;
       final dirty = j['dirty'] == true;
-      if (!(crashed || anr || dirty)) return; // clean and already delivered
+      if (!(crashed || anr || dirty || wasForeground)) return;
 
       final startupMs = j['startup_ms'];
       final kind = j['kind'];
@@ -468,8 +476,7 @@ class SessionManager with WidgetsBindingObserver {
           ..._deviceMeta(),
           if (kind is String) 'startup_kind': kind,
           if (crashed) 'crashed': true,
-          if (crashed && (j['crash_fg'] == true || wasForeground))
-            'crash_foreground': true,
+          if (crashed && j['crash_fg'] == true) 'crash_foreground': true,
           if (anr) 'anr': true,
           'ended': true,
         }),

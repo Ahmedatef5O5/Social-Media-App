@@ -10,6 +10,7 @@ import '../cache/constants/hive_box_names.dart';
 import '../cache/services/hive_cache_manager.dart';
 import '../cache/services/local_snapshot_store.dart';
 import '../cache/services/starred_message_store.dart';
+import '../messaging/outgoing_message_coordinator.dart';
 
 /// Single place that decides what happens to on-device data when an account
 /// session ends. Local data falls in three classes:
@@ -17,6 +18,7 @@ import '../cache/services/starred_message_store.dart';
 abstract final class SessionDataCleaner {
   /// Called on every session end (see `_resetSessionCubits`).
   static Future<void> clearOnSessionEnd() async {
+    OutgoingMessageCoordinator.instance.endSession();
     await Future.wait([
       _guard('data snapshots', LocalSnapshotStore.instance.clearAll),
       _guard(

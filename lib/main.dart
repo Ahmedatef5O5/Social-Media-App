@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -48,13 +49,15 @@ void main() {
       // Platform-level errors that escape everything else (e.g. from
       // native channel callbacks).
       PlatformDispatcher.instance.onError = (error, stack) {
+        final isRealtime = error is RealtimeSubscribeException;
         unawaited(
           obs.recordError(
             error,
             stack,
-            category: ErrorCategory.fatalCrash,
+            category:
+                isRealtime ? ErrorCategory.realtime : ErrorCategory.fatalCrash,
             feature: 'platform_dispatcher',
-            fatal: true,
+            fatal: !isRealtime,
           ),
         );
         _notifyUserOfUncaughtError(error);
@@ -75,13 +78,16 @@ void main() {
     (error, stack) {
       // Uncaught zone errors are, by definition, errors nothing else
       // handled. They are fatal even when the UI happens to survive.
+      final isRealtime = error is RealtimeSubscribeException;
+
       unawaited(
         obs.recordError(
           error,
           stack,
-          category: ErrorCategory.fatalCrash,
+          category:
+              isRealtime ? ErrorCategory.realtime : ErrorCategory.fatalCrash,
           feature: 'root_zone',
-          fatal: true,
+          fatal: !isRealtime,
         ),
       );
       _notifyUserOfUncaughtError(error);
