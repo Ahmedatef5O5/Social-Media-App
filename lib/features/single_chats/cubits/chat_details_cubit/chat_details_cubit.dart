@@ -1,34 +1,29 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:collection/collection.dart';
-import 'package:dio/dio.dart' as dio_pkg;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:uuid/uuid.dart';
-import '../../../../core/analytics/analytics_client.dart';
 import '../../../../core/audio/voice_recorder/services/audio_compression_service.dart';
+import '../../../../core/messaging/outgoing_message_coordinator.dart';
+import '../../../../core/messaging/single_outgoing_adapter.dart';
 import '../../../../core/cache/repository/media_cache_repository.dart';
 import '../../../../core/cache/services/messages_snapshot_cache.dart';
 import '../../../../core/chat_shared/controllers/chat_search_controller.dart';
 import '../../../../core/chat_shared/helpers/chat_mute_status_cache.dart';
 import '../../../../core/chat_shared/services/chat_mute_service.dart';
 import '../../../../core/connectivity/services/connectivity_banner_controller.dart';
-import '../../../../core/errors/exceptions.dart';
 import '../../../../core/errors/supabase_error_mapper.dart';
-import '../../../../core/guards/suspension_interceptor.dart';
 import '../../../../core/helpers/chat_helper.dart';
 import '../../../../core/helpers/safe_emit_mixin.dart';
 import '../../../../core/helpers/selected_message_star_controller.dart';
-import '../../../../core/localization/app_l10n.dart';
 import '../../../../core/messaging/message_reconciler.dart';
 import '../../../../core/presence/models/chat_action_type.dart';
 import '../../../../core/services/fcm_services.dart';
-import '../../../../core/services/system_control_service.dart';
 import '../../../../core/supabase/supabase_provider.dart';
 import '../../../../core/toast/app_toast.dart';
 import '../../../../core/utilities/supabase_constants.dart';
-import '../../../notifications/repository/notifications_repository.dart';
 import '../../../settings/repository/settings_repository.dart';
 import '../../../../core/chat_shared/helpers/message_reaction_preview_helper.dart';
 import '../../helpers/chat_clear_store.dart';
@@ -60,6 +55,7 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
   final MediaCacheRepository _mediaCacheRepository;
   final ChatPermissionService _chatPermissionService;
   final AudioCompressionService _audioCompressionService;
+  final OutgoingMessageCoordinator _outgoing;
   final String receiverName;
   final String? senderImageUrl;
 
@@ -115,7 +111,9 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
   Set<String> _protectedKeys = {};
   bool get hasConfirmedInitialLoad => _hasReceivedFirstStreamEvent;
   bool _hasHydratedFromDisk = false;
+  @override
   String? _activeReceiverId;
+  final Set<String> _canceledOutgoingCids = {};
 
   @override
   List<MessageModel> cachedMessages = [];
@@ -153,6 +151,7 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
     this.currentUserName = 'Someone',
     ChatPermissionService? chatPermissionService,
     AudioCompressionService? audioCompressionService,
+    OutgoingMessageCoordinator? outgoingCoordinator,
     String Function()? currentUserIdProvider,
     required ChatPresenceService presenceService,
   }) : _presenceService = presenceService,
@@ -161,8 +160,80 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
            chatPermissionService ?? ChatPermissionService(),
        _audioCompressionService =
            audioCompressionService ?? AudioCompressionService(),
+       _outgoing = outgoingCoordinator ?? OutgoingMessageCoordinator.instance,
        super(ChatDetailsInitial()) {
     WidgetsBinding.instance.addObserver(this);
+    _outgoing.addListener(_onOutgoingChanged);
+  }
+
+  String? _outgoingVisualSignature;
+  void _onOutgoingChanged() {
+    if (isClosed || _activeReceiverId == null) return;
+    final conversationId = ChatHelper.buildConversationId(
+      currentUserId,
+      _activeReceiverId!,
+    );
+    final ops = _outgoing.forConversation<MessageModel>(
+      currentUserId,
+      'single',
+      conversationId,
+    );
+    final progressIds = <String>{};
+    for (final op in ops) {
+      final cid = op.payload.key.cid;
+      if ((op.phase == OutgoingPhase.preparing ||
+              op.phase == OutgoingPhase.uploading) &&
+          (op.payload.imageFile != null ||
+              op.payload.videoFile != null ||
+              op.payload.voiceFile != null ||
+              op.payload.documentFile != null)) {
+        progressIds.add(cid);
+        uploadProgressMap[cid] = op.progress ?? 0;
+        progressNotifierFor(cid).value = op.progress ?? 0;
+      }
+    }
+    for (final cid in uploadProgressMap.keys.toList()) {
+      if (!progressIds.contains(cid)) {
+        uploadProgressMap.remove(cid);
+        _disposeProgressNotifier(cid);
+      }
+    }
+    final signature = ops
+        .map(
+          (o) =>
+              '${o.payload.key.cid}:${o.phase}:${o.confirmed == null ? '' : 'confirmed'}',
+        )
+        .join('|');
+    if (ops.isEmpty && _outgoingVisualSignature == null) {
+      _outgoingVisualSignature = '';
+      return;
+    }
+    if (signature == _outgoingVisualSignature) return;
+    _outgoingVisualSignature = signature;
+    final activeCids = ops.map((o) => o.payload.key.cid).toSet();
+    final clearedAt = ChatClearStore.instance.clearedAtFor(_activeReceiverId!);
+    cachedMessages =
+        cachedMessages
+            .where(
+              (m) =>
+                  (clearedAt == null || m.createdAt.isAfter(clearedAt)) &&
+                  (m.clientMessageId == null ||
+                      m.id != m.clientMessageId ||
+                      activeCids.contains(m.clientMessageId)),
+            )
+            .toList();
+    for (final op in ops) {
+      final message = op.confirmed ?? op.payload.optimistic;
+      cachedMessages = _reconciler.applyPointEvent(cachedMessages, message);
+      _protectedKeys.add(
+        correlationKeyFor(
+          id: op.payload.key.cid,
+          clientMessageId: op.payload.key.cid,
+        ),
+      );
+    }
+    _registerBubbleKeys(cachedMessages);
+    emit(MessagesSuccessLoaded(messages: cachedMessages));
   }
 
   @override
@@ -331,6 +402,8 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
       _hasHydratedFromDisk = false;
     }
     _activeReceiverId = receiverId;
+    _outgoingVisualSignature = null;
+    _onOutgoingChanged();
     final int myEpoch = ++_messagesStreamEpoch;
     _messageSubscription?.cancel();
     _hasReceivedFirstStreamEvent = false;
@@ -344,7 +417,11 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
 
     if (!_hasHydratedFromDisk) {
       _hasHydratedFromDisk = true;
-      final diskMessages = _readMessagesSnapshot(_messagesSnapshotKey!);
+      final clearedAt = ChatClearStore.instance.clearedAtFor(receiverId);
+      final diskMessages =
+          _readMessagesSnapshot(_messagesSnapshotKey!)
+              .where((m) => clearedAt == null || m.createdAt.isAfter(clearedAt))
+              .toList();
       if (diskMessages.isNotEmpty) {
         for (var m in diskMessages) {
           if (m.reactions.isNotEmpty) {
@@ -360,21 +437,34 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
 
         final dedupedDiskMessages = _reconciler.dedupe(enrichedDiskMessages);
 
-        cachedMessages = dedupedDiskMessages;
+        cachedMessages = _overlayOutgoing(dedupedDiskMessages, conversationId);
         _registerBubbleKeys(dedupedDiskMessages);
         emit(MessagesSuccessLoaded(messages: dedupedDiskMessages));
       }
     }
 
     _protectedKeys =
-        cachedMessages
+        _outgoing
+            .forConversation<MessageModel>(
+              currentUserId,
+              'single',
+              conversationId,
+            )
             .map(
-              (m) => correlationKeyFor(
-                id: m.id,
-                clientMessageId: m.clientMessageId,
+              (o) => correlationKeyFor(
+                id: o.payload.key.cid,
+                clientMessageId: o.payload.key.cid,
               ),
             )
             .toSet();
+    _protectedKeys.addAll(
+      cachedMessages
+          .map(
+            (m) =>
+                correlationKeyFor(id: m.id, clientMessageId: m.clientMessageId),
+          )
+          .toSet(),
+    );
 
     _listenReactions(conversationId);
 
@@ -404,8 +494,19 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
               protectedKeys: _protectedKeys,
             );
             _protectedKeys = reconciliation.stillUnconfirmed;
-            final resolved = reconciliation.messages;
+            for (final m in enriched) {
+              final cid = m.clientMessageId;
+              if (cid == null) continue;
+              _outgoing.confirmFromSource(
+                OutgoingKey(currentUserId, 'single', conversationId, cid),
+                m,
+              );
+            }
 
+            final resolved = _overlayOutgoing(
+              reconciliation.messages,
+              conversationId,
+            );
             _hasReceivedFirstStreamEvent = true;
 
             final existingIds = cachedMessages.map((m) => m.id).toSet();
@@ -430,7 +531,7 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
                 !hasOwnNewMessage) {
               _pendingMessagesSnapshot = resolved;
               pendingNewCountNotifier.value = otherNewCount;
-              _persistMessagesSnapshot(_messagesSnapshotKey!, resolved);
+              unawaited(_handoffConfirmed(conversationId, enriched, resolved));
               return;
             }
 
@@ -441,7 +542,7 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
             pendingNewCountNotifier.value = 0;
             emit(MessagesSuccessLoaded(messages: resolved));
 
-            _persistMessagesSnapshot(_messagesSnapshotKey!, resolved);
+            unawaited(_handoffConfirmed(conversationId, enriched, resolved));
 
             final latestServerTime =
                 resolved.isNotEmpty ? resolved.first.createdAt : null;
@@ -474,8 +575,17 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
 
   void flushPendingMessages() {
     if (_pendingMessagesSnapshot.isEmpty) return;
-    _registerBubbleKeys(_pendingMessagesSnapshot);
-    cachedMessages = _pendingMessagesSnapshot;
+    final conversationId = ChatHelper.buildConversationId(
+      currentUserId,
+      _activeReceiverId!,
+    );
+    cachedMessages = _overlayOutgoing(
+      _pendingMessagesSnapshot
+          .where((m) => !_canceledOutgoingCids.contains(m.clientMessageId))
+          .toList(),
+      conversationId,
+    );
+    _registerBubbleKeys(cachedMessages);
     _pendingMessagesSnapshot = [];
     pendingNewCountNotifier.value = 0;
     emit(MessagesSuccessLoaded(messages: cachedMessages));
@@ -512,9 +622,62 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
     }
   }
 
+  List<MessageModel> _overlayOutgoing(
+    List<MessageModel> source,
+    String conversationId,
+  ) {
+    final clearedAt =
+        _activeReceiverId == null
+            ? null
+            : ChatClearStore.instance.clearedAtFor(_activeReceiverId!);
+    var result =
+        source
+            .where((m) => clearedAt == null || m.createdAt.isAfter(clearedAt))
+            .toList();
+    for (final op in _outgoing.forConversation<MessageModel>(
+      currentUserId,
+      'single',
+      conversationId,
+    )) {
+      if (clearedAt != null &&
+          !op.payload.optimistic.createdAt.isAfter(clearedAt)) {
+        continue;
+      }
+      final message = op.confirmed ?? op.payload.optimistic;
+      result = _reconciler.applyPointEvent(result, message);
+    }
+    return result;
+  }
+
+  Future<void> _handoffConfirmed(
+    String conversationId,
+    List<MessageModel> source,
+    List<MessageModel> visible,
+  ) async {
+    await _snapshotCache.persistAndWait(
+      'chat_messages_snapshot_$conversationId',
+      visible
+          .where((m) => m.clientMessageId == null || m.id != m.clientMessageId)
+          .toList(),
+    );
+    for (final m in source) {
+      final cid = m.clientMessageId;
+      if (cid != null) {
+        _outgoing.releaseDelivered(
+          OutgoingKey(currentUserId, 'single', conversationId, cid),
+        );
+      }
+    }
+  }
+
   @override
   void _persistMessagesSnapshot(String key, List<MessageModel> messages) {
-    _snapshotCache.persist(key, messages);
+    _snapshotCache.persist(
+      key,
+      messages
+          .where((m) => m.clientMessageId == null || m.id != m.clientMessageId)
+          .toList(),
+    );
   }
 
   List<MessageModel> _readMessagesSnapshot(String key) {
@@ -596,22 +759,27 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
       upToServerTime: effectiveServerTime,
     );
 
-    if (!SettingsRepository.instance.readReceipts) return;
-
     chatsCubit?.beginMarkPeerRead(
       senderId,
       upToServerTime: effectiveServerTime,
     );
     try {
-      await _chatServices.markMessagesAsRead(
-        senderId: senderId,
-        currentUserId: currentUserId,
-      );
+      if (SettingsRepository.instance.readReceipts) {
+        await _chatServices.markMessagesAsRead(
+          senderId: senderId,
+          currentUserId: currentUserId,
+        );
+      }
     } catch (e) {
-      debugPrint('error marking as read: $e');
+      debugPrint('error updating read receipts: $e');
       if (!isClosed) {
         emit(MessagesError(SupabaseErrorMapper.toUserMessage(e)));
       }
+    }
+    try {
+      await _chatServices.markChatSeen(senderId);
+    } catch (e) {
+      debugPrint('error recording chat read cursor: $e');
     } finally {
       chatsCubit?.endMarkPeerRead(senderId);
     }
@@ -660,8 +828,7 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
       return;
     }
     await _ensureAllowedToSend(receiverId);
-
-    final List<MessageModel> currentMessages = List.from(cachedMessages);
+    if (isClosed) return;
 
     // The CID is generated once, here, and used as both the optimistic
     // message's `id` (until the server id is known) and its permanent
@@ -707,13 +874,46 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
       replyToStoryDurationSeconds: replyTo?.replyToStoryDurationSeconds,
     );
 
-    final updatedMessages = _reconciler.applyOptimistic(
+    _outgoing.enqueue(
+      OutgoingPayload<MessageModel>(
+        key: OutgoingKey(
+          currentUserId,
+          'single',
+          ChatHelper.buildConversationId(currentUserId, receiverId),
+          tempId,
+        ),
+        optimistic: optimisticMessage,
+        text: messageText,
+        messageType: messageType,
+        imageFile: imageFile,
+        videoFile: videoFile,
+        voiceFile: voiceFile,
+        documentFile: documentFile,
+        remoteImageUrl: remoteImageUrl,
+        durationSeconds: durationSeconds,
+        fileName: fileName,
+        fileSizeBytes: fileSizeBytes,
+        caption: caption,
+        reply: replyTo,
+        forwardedFromUserId: forwardedFromUserId,
+        forwardedFromUserName: forwardedFromUserName,
+        forwardedFromUserAvatar: forwardedFromUserAvatar,
+        receiverId: receiverId,
+        senderName: effectiveCurrentUserName,
+        senderAvatar: effectiveSenderImageUrl,
+      ),
+      SingleOutgoingAdapter(
+        _chatServices,
+        _mediaCacheRepository,
+        _audioCompressionService,
+      ),
+    );
+    cachedMessages = _reconciler.applyOptimistic(
       cachedMessages,
       optimisticMessage,
     );
-    cachedMessages = updatedMessages;
     _protectedKeys.add(correlationKeyFor(id: tempId, clientMessageId: tempId));
-    emit(MessagesSending(messages: updatedMessages));
+    emit(MessagesSending(messages: cachedMessages));
     chatsCubit?.updateChatLastMessagePreview(
       otherUserId: receiverId,
       lastMessage: _buildChatListPreviewText(
@@ -728,347 +928,6 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
       lastMessageIsRead: false,
       unreadCount: 0,
     );
-    chatsCubit?.updateChatLastMessagePreview(
-      otherUserId: receiverId,
-      lastMessage: _buildChatListPreviewText(
-        messageType: messageType,
-        text: messageText,
-        fileName: fileName,
-        caption: caption,
-      ),
-      lastMessageType: messageType,
-      lastMessageTime: optimisticMessage.createdAt,
-      lastMessageIsMe: true,
-      lastMessageIsRead: false,
-      unreadCount: 0,
-    );
-    chatsCubit?.updateChatLastMessagePreview(
-      otherUserId: receiverId,
-      lastMessage: _buildChatListPreviewText(
-        messageType: messageType,
-        text: messageText,
-        fileName: fileName,
-        caption: caption,
-      ),
-      lastMessageType: messageType,
-      lastMessageTime: optimisticMessage.createdAt,
-      lastMessageIsMe: true,
-      lastMessageIsRead: false,
-      unreadCount: 0,
-    );
-
-    final cancelToken = dio_pkg.CancelToken();
-    _cancelTokens[tempId] = cancelToken;
-    try {
-      String? imageUrl, videoUrl, voiceUrl, fileUrl;
-      String? imagePublicId, videoPublicId, voicePublicId, filePublicId;
-
-      if (remoteImageUrl != null) {
-        imageUrl = remoteImageUrl;
-      } else if (imageFile != null) {
-        if (await imageFile.exists()) {
-          uploadProgressMap[tempId] = 0.0;
-          emit(MessagesSending(messages: updatedMessages));
-
-          final result = await _chatServices.storage.uploadFile(
-            imageFile,
-            'chats',
-            'image',
-            cancelToken: cancelToken,
-            onProgress: (progress) {
-              uploadProgressMap[tempId] = progress;
-              progressNotifierFor(tempId).value = progress;
-            },
-          );
-          imageUrl = result.secureUrl;
-          imagePublicId = result.publicId;
-          await _mediaCacheRepository.adoptUploadedFile(imageUrl, imageFile);
-          uploadProgressMap[tempId] = 1.0;
-          emit(MessagesSending(messages: updatedMessages));
-          await Future.delayed(const Duration(milliseconds: 200));
-          uploadProgressMap.remove(tempId);
-          _disposeProgressNotifier(tempId);
-        } else {
-          emit(
-            MessagesError("Image file not found. Please try picking it again."),
-          );
-          emit(MessagesSuccessLoaded(messages: currentMessages));
-        }
-      }
-
-      if (videoFile != null) {
-        if (await videoFile.exists()) {
-          uploadProgressMap[tempId] = 0.0;
-          emit(MessagesSending(messages: updatedMessages));
-          final result = await _chatServices.storage.uploadFile(
-            videoFile,
-            'chats',
-            'video',
-            cancelToken: cancelToken,
-            onProgress: (progress) {
-              uploadProgressMap[tempId] = progress;
-              progressNotifierFor(tempId).value = progress;
-            },
-          );
-          videoUrl = result.secureUrl;
-          videoPublicId = result.publicId;
-          await _mediaCacheRepository.adoptUploadedFile(videoUrl, videoFile);
-
-          uploadProgressMap[tempId] = 1.0;
-          emit(MessagesSending(messages: updatedMessages));
-          await Future.delayed(const Duration(milliseconds: 200));
-          uploadProgressMap.remove(tempId);
-          _disposeProgressNotifier(tempId);
-        } else {
-          emit(MessagesError("Video file not found. Please try again."));
-          emit(MessagesSuccessLoaded(messages: currentMessages));
-          return;
-        }
-      }
-
-      if (voiceFile != null) {
-        if (await voiceFile.exists()) {
-          uploadProgressMap[tempId] = 0.0;
-          emit(MessagesSending(messages: updatedMessages));
-
-          final compression = await _audioCompressionService.compress(
-            voiceFile,
-          );
-          try {
-            final result = await _chatServices.storage.uploadFile(
-              compression.fileToUpload,
-              'chats',
-              'voice',
-              cancelToken: cancelToken,
-              onProgress: (progress) {
-                uploadProgressMap[tempId] = progress;
-                progressNotifierFor(tempId).value = progress;
-              },
-            );
-            voiceUrl = result.secureUrl;
-            voicePublicId = result.publicId;
-            uploadProgressMap.remove(tempId);
-            _disposeProgressNotifier(tempId);
-          } finally {
-            await _audioCompressionService.cleanup(compression);
-          }
-        } else {
-          emit(MessagesError("Voice file not found."));
-          return;
-        }
-      }
-
-      if (documentFile != null) {
-        if (await documentFile.exists()) {
-          uploadProgressMap[tempId] = 0.0;
-          emit(MessagesSending(messages: updatedMessages));
-
-          final originalName =
-              fileName ?? documentFile.path.split('/').last.split('\\').last;
-          final nameWithoutExt =
-              originalName.contains('.')
-                  ? originalName.substring(0, originalName.lastIndexOf('.'))
-                  : originalName;
-          final safeName = nameWithoutExt.replaceAll(
-            RegExp(r'[^a-zA-Z0-9\-_]'),
-            '_',
-          );
-
-          final result = await _chatServices.storage.uploadFile(
-            documentFile,
-            'chats',
-            'file',
-            filePrefix: '${safeName}_',
-            cancelToken: cancelToken,
-            onProgress: (progress) {
-              uploadProgressMap[tempId] = progress;
-              progressNotifierFor(tempId).value = progress;
-            },
-          );
-          fileUrl = result.secureUrl;
-          filePublicId = result.publicId;
-          await _mediaCacheRepository.adoptUploadedFile(
-            result.secureUrl,
-            documentFile,
-          );
-          uploadProgressMap[tempId] = 1.0;
-          emit(MessagesSending(messages: updatedMessages));
-          await Future.delayed(const Duration(milliseconds: 200));
-          uploadProgressMap.remove(tempId);
-          _disposeProgressNotifier(tempId);
-        } else {
-          emit(MessagesError("File not found. Please try picking it again."));
-          emit(MessagesSuccessLoaded(messages: currentMessages));
-          return;
-        }
-      }
-
-      final ({String id, DateTime createdAt}) sent;
-      try {
-        sent = await _chatServices.sendMessage(
-          senderId: currentUserId,
-          receiverId: receiverId,
-          text: messageText,
-          clientMessageId: tempId,
-          messageType: messageType,
-          imageUrl: imageUrl,
-          videoUrl: videoUrl,
-          voiceUrl: voiceUrl,
-          durationSeconds: durationSeconds,
-          fileUrl: fileUrl,
-          fileName: fileName,
-          fileSizeBytes: fileSizeBytes,
-          caption: caption,
-          replyToMessageId: replyTo?.id,
-          replyToText:
-              (replyTo?.text != null && replyTo!.text.isNotEmpty)
-                  ? replyTo.text
-                  : replyTo?.caption,
-          replyToMessageType: replyTo?.messageType,
-          replyToSenderId: replyTo?.senderId,
-          replyToMediaUrl: MessageModel.replyMediaUrlFrom(replyTo),
-
-          imagePublicId: imagePublicId,
-          videoPublicId: videoPublicId,
-          voicePublicId: voicePublicId,
-          filePublicId: filePublicId,
-          forwardedFromUserId: forwardedFromUserId,
-          forwardedFromUserName: forwardedFromUserName,
-          forwardedFromUserAvatar: forwardedFromUserAvatar,
-        );
-      } catch (e) {
-        _cancelTokens.remove(tempId);
-        uploadProgressMap.remove(tempId);
-
-        // Check for Account Suspension (RLS 42501)
-        if (SuspensionInterceptor.looksLikePermissionRejection(e) ||
-            e.toString().contains('suspension_block_insert')) {
-          cachedMessages.removeWhere((m) => m.clientMessageId == tempId);
-          _protectedKeys.remove(tempId);
-          SuspensionInterceptor.onError(e);
-          SystemControlService.instance.refresh(force: true);
-          emit(
-            MessagesError(
-              AppL10n.isArabic
-                  ? "تم إيقاف حسابك، لا يمكنك إرسال الرسائل."
-                  : "Your account is suspended. You cannot send messages.",
-            ),
-          );
-          emit(MessagesSuccessLoaded(messages: List.from(cachedMessages)));
-          return;
-        }
-
-        debugPrint(
-          'sendMessage: unknown outcome, keeping optimistic message: $e',
-        );
-        unawaited(ConnectivityBannerController.notifyIfOffline());
-        emit(
-          MessagesError(
-            "Couldn't confirm your message was sent. It will update automatically once you're back online.",
-          ),
-        );
-        emit(MessagesSuccessLoaded(messages: cachedMessages));
-        return;
-      }
-
-      // Server acknowledged the message: record the user's first-ever message.
-      unawaited(
-        AnalyticsClient.instance.trackOnce(
-          AnalyticsEvents.firstMessageSent,
-          onceKey: currentUserId,
-          properties: const <String, Object?>{'chat_type': 'single'},
-        ),
-      );
-
-      final newMessageId = sent.id;
-      final acknowledged = optimisticMessage.copyWith(
-        id: newMessageId,
-        clientMessageId: tempId,
-        createdAt: sent.createdAt,
-        imageUrl: imageUrl,
-        videoUrl: videoUrl,
-        voiceUrl: voiceUrl,
-        fileUrl: fileUrl,
-      );
-      cachedMessages = _reconciler.applyPointEvent(
-        cachedMessages,
-        acknowledged,
-      );
-      _registerBubbleKeys(cachedMessages);
-      emit(MessagesSuccessLoaded(messages: cachedMessages));
-      chatsCubit?.updateChatLastMessagePreview(
-        otherUserId: receiverId,
-        lastMessage: _buildChatListPreviewText(
-          messageType: messageType,
-          text: messageText,
-          fileName: fileName,
-          caption: caption,
-        ),
-        lastMessageType: messageType,
-        lastMessageTime: sent.createdAt,
-        lastMessageIsMe: true,
-        lastMessageIsRead: false,
-        unreadCount: 0,
-      );
-
-      if (messageType != 'call') {
-        if (isClosed) return;
-        await NotificationRepository.instance.notifyChatMessage(
-          receiverId: receiverId,
-          senderId: currentUserId,
-          senderName:
-              _resolvedCurrentUserName.isNotEmpty
-                  ? _resolvedCurrentUserName
-                  : currentUserName,
-          senderImageUrl:
-              _resolvedSenderImageUrl.isNotEmpty
-                  ? _resolvedSenderImageUrl
-                  : (senderImageUrl ?? ''),
-          messageBody: caption ?? messageText,
-          messageType: messageType,
-          chatReferenceId: currentUserId,
-          fileName: fileName,
-        );
-      }
-      _cancelTokens.remove(tempId);
-    } on UploadCanceledException {
-      syncLatestChatPreview(receiverId);
-      return;
-    } catch (e) {
-      _cancelTokens.remove(tempId);
-      uploadProgressMap.remove(tempId);
-
-      if (e is dio_pkg.DioException &&
-          e.type == dio_pkg.DioExceptionType.cancel) {
-        debugPrint("User canceled the upload");
-        syncLatestChatPreview(receiverId);
-        return;
-      }
-
-      cachedMessages = _reconciler.applyRemoval(
-        cachedMessages,
-        id: tempId,
-        clientMessageId: tempId,
-      );
-      _protectedKeys.remove(
-        correlationKeyFor(id: tempId, clientMessageId: tempId),
-      );
-      syncLatestChatPreview(receiverId);
-      debugPrint('error sending message: $e');
-
-      if (e.toString().contains('session_expired')) {
-        emit(MessagesError('Your session has expired; please log in again'));
-        emit(MessagesSuccessLoaded(messages: cachedMessages));
-        return;
-      }
-
-      unawaited(ConnectivityBannerController.notifyIfOffline());
-
-      emit(
-        MessagesError("Failed to send message. Please check your connection."),
-      );
-      emit(MessagesSuccessLoaded(messages: cachedMessages));
-    }
   }
 
   Future<void> editMessage({
@@ -1129,20 +988,71 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
     }
   }
 
-  final Map<String, dio_pkg.CancelToken> _cancelTokens = {};
   @override
   void cancelUpload(String tempId) {
-    if (_cancelTokens.containsKey(tempId)) {
-      _cancelTokens[tempId]!.cancel();
-      _cancelTokens.remove(tempId);
-      uploadProgressMap.remove(tempId);
-      _disposeProgressNotifier(tempId);
-      if (state is MessagesSending) {
-        final currentList = (state as MessagesSending).messages;
-        final updatedList = currentList!.where((m) => m.id != tempId).toList();
-        emit(MessagesSuccessLoaded(messages: updatedList));
-      }
-    }
+    final receiverId = _activeReceiverId;
+    if (receiverId == null) return;
+    final key = OutgoingKey(
+      currentUserId,
+      'single',
+      ChatHelper.buildConversationId(currentUserId, receiverId),
+      tempId,
+    );
+    final committing =
+        _outgoing.find<MessageModel>(key)?.phase == OutgoingPhase.committing;
+    _outgoing.cancel(key);
+    if (committing) return;
+    _canceledOutgoingCids.add(tempId);
+    cachedMessages = _reconciler.applyRemoval(
+      cachedMessages,
+      id: tempId,
+      clientMessageId: tempId,
+    );
+    _protectedKeys.remove(
+      correlationKeyFor(id: tempId, clientMessageId: tempId),
+    );
+    if (!isClosed) emit(MessagesSuccessLoaded(messages: cachedMessages));
+  }
+
+  OutgoingPhase? outgoingPhaseFor(String cid) {
+    final peer = _activeReceiverId;
+    if (peer == null) return null;
+    return _outgoing
+        .find<MessageModel>(
+          OutgoingKey(
+            currentUserId,
+            'single',
+            ChatHelper.buildConversationId(currentUserId, peer),
+            cid,
+          ),
+        )
+        ?.phase;
+  }
+
+  void retryMessage(String cid) {
+    final peer = _activeReceiverId;
+    if (peer == null) return;
+    _outgoing.retry(
+      OutgoingKey(
+        currentUserId,
+        'single',
+        ChatHelper.buildConversationId(currentUserId, peer),
+        cid,
+      ),
+    );
+  }
+
+  void discardConfirmedOutgoing(String cid) {
+    final peer = _activeReceiverId;
+    if (peer == null) return;
+    _outgoing.discardConfirmed(
+      OutgoingKey(
+        currentUserId,
+        'single',
+        ChatHelper.buildConversationId(currentUserId, peer),
+        cid,
+      ),
+    );
   }
 
   void setReplyMessage(MessageModel message) {
@@ -1184,6 +1094,13 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
     required String messageId,
     required String receiverId,
   }) async {
+    if (outgoingPhaseFor(messageId) != null) {
+      cancelUpload(messageId);
+      return;
+    }
+    final target = cachedMessages.firstWhereOrNull((m) => m.id == messageId);
+    final cid = target?.clientMessageId;
+    if (cid != null) discardConfirmedOutgoing(cid);
     try {
       await _chatServices.deleteMessage(messageId: messageId);
       unawaited(chatsCubit?.getChats(isRefresh: true, silent: true));
@@ -1195,6 +1112,7 @@ class ChatDetailsCubit extends Cubit<ChatDetailsState>
 
   @override
   Future<void> close() async {
+    _outgoing.removeListener(_onOutgoingChanged);
     WidgetsBinding.instance.removeObserver(this);
     _blockStatusSubscription?.cancel();
     _muteStatusSubscription?.cancel();

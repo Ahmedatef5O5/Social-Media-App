@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/attachment/attachment_sheet/attachment_kind.dart';
 import '../../../core/attachment/attachment_sheet/attachment_picker_sheet.dart';
 import '../../../core/audio/voice_recorder/widgets/voice_recorder_input_section.dart';
+import '../../../core/chat_shared/controllers/voice_playback_controller.dart';
 import '../../../core/chat_shared/widgets/chat_staged_file_preview.dart';
 import '../../../core/constants/app_images.dart';
 import '../../../core/themes/app_colors.dart';
@@ -329,6 +330,7 @@ class _TextInputAreaSectionState extends State<TextInputAreaSection> {
                   widget.onCancelReply?.call();
                 },
                 onRecordingStart: () {
+                  unawaited(VoicePlaybackController.instance.pauseActive());
                   final cubit = context.read<ChatDetailsCubit>();
                   if (cubit.searchController.isActive.value) {
                     cubit.searchController.deactivate();

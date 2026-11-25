@@ -11,6 +11,7 @@ import 'package:social_media_app/core/analytics/analytics_client.dart';
 import 'package:social_media_app/core/bootstrap/session_data_cleaner.dart';
 import 'package:social_media_app/core/cache/services/hive_cache_manager.dart';
 import 'package:social_media_app/core/cache/services/local_snapshot_store.dart';
+import 'package:social_media_app/core/messaging/outgoing_message_coordinator.dart';
 import 'package:social_media_app/core/firebase/firebase_background_handlers.dart';
 import 'package:social_media_app/core/infrastructure/service_health_coordinator.dart';
 import 'package:social_media_app/core/notifications/handlers/tap_action_handler.dart';
@@ -327,6 +328,7 @@ Future<void> completeSignInBootstrap() async {
   final session = SupabaseProvider.currentSession;
   final userId = session?.user.id;
   if (userId != null) {
+    OutgoingMessageCoordinator.instance.bindAccount(userId);
     SystemControlService.instance.onAuthChanged();
     FeatureFlagService.instance.onAuthChanged();
     await obs.setSessionUser(userId);
@@ -372,6 +374,7 @@ void _setupAuthListener() {
       }
 
       if (event == AuthChangeEvent.signedIn && session != null) {
+        OutgoingMessageCoordinator.instance.bindAccount(session.user.id);
         AuthLinkHandler.instance.onAuthEvent();
         debugPrint('✅ Logged in: ${session.user.email}');
 
@@ -423,6 +426,7 @@ void _setupAuthListener() {
       }
 
       debugPrint('⚠️ Session expired or signed out. Redirecting to Login...');
+      OutgoingMessageCoordinator.instance.endSession();
       await obs.breadcrumb('signed out ($event)', feature: 'auth');
       SystemControlService.instance.onAuthChanged();
       FeatureFlagService.instance.onAuthChanged();
@@ -442,6 +446,7 @@ void _setupAuthListener() {
       if (context != null && context.mounted) {
         _resetSessionCubits(context);
       }
+      unawaited(SessionDataCleaner.clearOnSessionEnd());
 
       navigatorKey.currentState?.pushNamedAndRemoveUntil(
         AppRoutes.authRoute,
@@ -470,7 +475,6 @@ void _resetSessionCubits(BuildContext context) {
   } catch (e) {
     debugPrint('⚠️ Failed to reset session cubits on sign-out: $e');
   }
-  unawaited(SessionDataCleaner.clearOnSessionEnd());
 }
 
 void _refetchSessionCubits(BuildContext context) {

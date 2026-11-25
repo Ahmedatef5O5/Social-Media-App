@@ -125,7 +125,7 @@ class ChatMessagesService {
         .toList();
   }
 
-  Future<({String id, DateTime createdAt})> sendMessage({
+  Future<({String id, DateTime createdAt, bool isNewInsert})> sendMessage({
     required String senderId,
     required String receiverId,
     required String text,
@@ -244,43 +244,51 @@ class ChatMessagesService {
       isNewInsert = false;
     }
 
-    if (isNewInsert && messageType != 'call') {
+    if (isNewInsert &&
+        messageType != 'call' &&
+        SupabaseProvider.idOrNull == senderId) {
       final senderInfo = await getCurrentUserInfo(senderId);
-      unawaited(
-        ChatFcmPushDispatcher.instance.notifyMessage(
-          messageId: newMessageId,
-          clientMessageId: clientMessageId,
-          senderId: senderId,
-          receiverId: receiverId,
-          senderName: senderInfo['name'] ?? 'Unknown',
-          senderImageUrl: senderInfo['imageUrl'] ?? '',
-          messageBody: text,
-          messageType: messageType,
-          attachmentUrl: imageUrl ?? videoUrl ?? voiceUrl ?? fileUrl,
-          caption: caption,
-          durationSeconds: durationSeconds,
-          fileName: fileName,
-          fileSizeBytes: fileSizeBytes,
-          replyToMessageId: replyToMessageId,
-          replyToText: replyToText,
-          replyToMessageType: replyToMessageType,
-          replyToSenderId: replyToSenderId,
-          replyToMediaUrl: replyToMediaUrl,
-          replyToStoryId: replyToStoryId,
-          replyToStoryAuthorId: replyToStoryAuthorId,
-          replyToStoryType: replyToStoryType,
-          replyToStoryMediaUrl: replyToStoryMediaUrl,
-          replyToStoryText: replyToStoryText,
-          replyToStoryBgColor: replyToStoryBgColor,
-          replyToStoryDurationSeconds: replyToStoryDurationSeconds,
-          forwardedFromUserId: forwardedFromUserId,
-          forwardedFromUserName: forwardedFromUserName,
-          forwardedFromUserAvatar: forwardedFromUserAvatar,
-        ),
-      );
+      if (SupabaseProvider.idOrNull == senderId) {
+        unawaited(
+          ChatFcmPushDispatcher.instance.notifyMessage(
+            messageId: newMessageId,
+            clientMessageId: clientMessageId,
+            senderId: senderId,
+            receiverId: receiverId,
+            senderName: senderInfo['name'] ?? 'Unknown',
+            senderImageUrl: senderInfo['imageUrl'] ?? '',
+            messageBody: text,
+            messageType: messageType,
+            attachmentUrl: imageUrl ?? videoUrl ?? voiceUrl ?? fileUrl,
+            caption: caption,
+            durationSeconds: durationSeconds,
+            fileName: fileName,
+            fileSizeBytes: fileSizeBytes,
+            replyToMessageId: replyToMessageId,
+            replyToText: replyToText,
+            replyToMessageType: replyToMessageType,
+            replyToSenderId: replyToSenderId,
+            replyToMediaUrl: replyToMediaUrl,
+            replyToStoryId: replyToStoryId,
+            replyToStoryAuthorId: replyToStoryAuthorId,
+            replyToStoryType: replyToStoryType,
+            replyToStoryMediaUrl: replyToStoryMediaUrl,
+            replyToStoryText: replyToStoryText,
+            replyToStoryBgColor: replyToStoryBgColor,
+            replyToStoryDurationSeconds: replyToStoryDurationSeconds,
+            forwardedFromUserId: forwardedFromUserId,
+            forwardedFromUserName: forwardedFromUserName,
+            forwardedFromUserAvatar: forwardedFromUserAvatar,
+          ),
+        );
+      }
     }
 
-    return (id: newMessageId, createdAt: serverCreatedAt);
+    return (
+      id: newMessageId,
+      createdAt: serverCreatedAt,
+      isNewInsert: isNewInsert,
+    );
   }
 
   Future<void> editMessage({
@@ -346,6 +354,10 @@ class ChatMessagesService {
         id: id,
       );
     }
+  }
+
+  Future<void> markChatSeen(String peerId) async {
+    await _supabase.rpc('mark_single_chat_seen', params: {'p_peer_id': peerId});
   }
 
   Future<void> markMessagesAsRead({

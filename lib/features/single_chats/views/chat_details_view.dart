@@ -1,3 +1,4 @@
+import '../../../core/chat_shared/controllers/voice_playback_controller.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -309,6 +310,7 @@ class _ChatDetailsViewState extends State<ChatDetailsView>
 
   @override
   void dispose() {
+    VoicePlaybackController.instance.clearCache();
     _itemPositionsListener.itemPositions.removeListener(_scrollListener);
     WidgetsBinding.instance.removeObserver(this);
     routeObserver.unsubscribe(this);

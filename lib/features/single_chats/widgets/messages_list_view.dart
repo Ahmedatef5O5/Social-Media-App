@@ -1,4 +1,6 @@
-import 'package:audioplayers/audioplayers.dart';
+import '../../../core/cache/repository/media_cache_repository.dart';
+import '../../../core/chat_shared/controllers/voice_listen_store.dart';
+import '../../../core/chat_shared/controllers/voice_playback_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:gap/gap.dart';
@@ -11,6 +13,7 @@ import 'package:social_media_app/features/single_chats/widgets/typing_bubble_wid
 import '../../../core/constants/app_images.dart';
 import '../../../core/helpers/formatted_date.dart';
 import '../../../core/messaging/message_reconciler.dart';
+import '../../../core/messaging/outgoing_status.dart';
 import '../../../core/presence/models/chat_action_type.dart';
 import '../../../core/supabase/supabase_provider.dart';
 import '../cubits/chat_details_cubit/chat_details_cubit.dart';
@@ -46,22 +49,28 @@ class MessagesListView extends StatefulWidget {
 }
 
 class _MessagesListViewState extends State<MessagesListView> {
-  static final AudioPlayer _audioPlayer = AudioPlayer();
   static String? _lastPlayedMessageId;
+  String get _voiceScope =>
+      'single:${SupabaseProvider.id}:${widget.receiverUser.id}';
+
+  @override
+  void initState() {
+    super.initState();
+    VoiceListenStore.instance.init(SupabaseProvider.id);
+  }
+
+  @override
+  void dispose() {
+    VoicePlaybackController.instance.clearSequence(_voiceScope);
+    super.dispose();
+  }
 
   int _lastMessageCount = 0;
   String? _lastAutoScrolledSendingId;
   bool _wasSyncConfirmed = false;
 
-  Future<void> _playNotificationSound() async {
-    try {
-      await _audioPlayer.play(
-        AssetSource('sounds/universfield-new-notification-07-210334.mp3'),
-      );
-    } catch (e) {
-      debugPrint("Error playing sound: $e");
-    }
-  }
+  Future<void> _playNotificationSound() =>
+      VoicePlaybackController.instance.messageTone();
 
   @override
   Widget build(BuildContext context) {
@@ -79,6 +88,30 @@ class _MessagesListViewState extends State<MessagesListView> {
             builder: (context, state) {
               final cubit = context.read<ChatDetailsCubit>();
               final messages = cubit.cachedMessages;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                VoicePlaybackController.instance.configureSequence(
+                  scope: _voiceScope,
+                  newestFirst: [
+                    for (final m in messages)
+                      VoiceQueueItem(
+                        m.clientMessageId ?? m.id,
+                        m.id,
+                        m.messageType == 'voice' ? (m.voiceUrl ?? '') : '',
+                      ),
+                  ],
+                  cache: context.read<MediaCacheRepository>(),
+                  mayAdvance:
+                      () =>
+                          mounted &&
+                          ModalRoute.of(context)?.isCurrent == true &&
+                          WidgetsBinding.instance.lifecycleState ==
+                              AppLifecycleState.resumed,
+                  onVoiceStarted: (id) {
+                    VoiceListenStore.instance.markHeard(id);
+                  },
+                );
+              });
 
               if (messages.isEmpty) {
                 if (state is MessagesError) {
@@ -92,38 +125,80 @@ class _MessagesListViewState extends State<MessagesListView> {
 
               return Stack(
                 children: [
-                  ScrollablePositionedList.separated(
-                    physics: const AlwaysScrollableScrollPhysics(
-                      parent: ClampingScrollPhysics(),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 8,
-                    ),
-                    itemScrollController: widget.itemScrollController,
-                    itemPositionsListener: widget.itemPositionsListener,
-                    reverse: true,
-                    itemCount: messages.length,
-                    itemBuilder: (BuildContext context, int index) {
-                      final cubit = context.read<ChatDetailsCubit>();
-                      final msgIndex = index;
-                      if (msgIndex < 0 || msgIndex >= messages.length) {
-                        return const SizedBox.shrink();
-                      }
+                  NotificationListener<ScrollStartNotification>(
+                    onNotification: (_) {
+                      VoicePlaybackController.instance.cancelSequence();
+                      return false;
+                    },
+                    child: ScrollablePositionedList.separated(
+                      physics: const AlwaysScrollableScrollPhysics(
+                        parent: ClampingScrollPhysics(),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 8,
+                      ),
+                      itemScrollController: widget.itemScrollController,
+                      itemPositionsListener: widget.itemPositionsListener,
+                      reverse: true,
+                      itemCount: messages.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        final cubit = context.read<ChatDetailsCubit>();
+                        final msgIndex = index;
+                        if (msgIndex < 0 || msgIndex >= messages.length) {
+                          return const SizedBox.shrink();
+                        }
 
-                      final msg = messages[msgIndex];
-                      final bool isMe = msg.senderId == SupabaseProvider.id;
-                      final double? currentProgress =
-                          cubit.uploadProgressMap[msg.id];
+                        final msg = messages[msgIndex];
+                        final bool isMe = msg.senderId == SupabaseProvider.id;
+                        final double? currentProgress =
+                            cubit.uploadProgressMap[msg.id];
 
-                      final showDateSeparator =
-                          ChatDateSeparatorHelper.shouldShowDate<MessageModel>(
-                            messages: messages,
-                            index: msgIndex,
-                            getCreatedAt: (m) => m.createdAt,
+                        final showDateSeparator =
+                            ChatDateSeparatorHelper.shouldShowDate<
+                              MessageModel
+                            >(
+                              messages: messages,
+                              index: msgIndex,
+                              getCreatedAt: (m) => m.createdAt,
+                            );
+
+                        if (msg.isSystemEvent) {
+                          final stableKey = correlationKeyFor(
+                            id: msg.id,
+                            clientMessageId: msg.clientMessageId,
                           );
+                          return Column(
+                            key: ValueKey('item_$stableKey'),
+                            children: [
+                              if (showDateSeparator)
+                                DateSeparatorGlassmorphismWidget(
+                                  key: ValueKey('date_$stableKey'),
+                                  date: FormattedDate.getChatTime(
+                                    msg.createdAt,
+                                  ),
+                                ),
+                              ChatSystemEventSeparator(
+                                text: ChatSystemEventTextBuilder.build(
+                                  message: msg,
+                                  currentUserId: SupabaseProvider.id,
+                                  otherUserName: widget.receiverUser.name,
+                                ),
+                              ),
+                            ],
+                          );
+                        }
 
-                      if (msg.isSystemEvent) {
+                        final showAvatar =
+                            ChatDateSeparatorHelper.isLastInSenderCluster<
+                              MessageModel
+                            >(
+                              messages: messages,
+                              index: msgIndex,
+                              getSenderId: (m) => m.senderId,
+                              getCreatedAt: (m) => m.createdAt,
+                            );
+
                         final stableKey = correlationKeyFor(
                           id: msg.id,
                           clientMessageId: msg.clientMessageId,
@@ -136,56 +211,34 @@ class _MessagesListViewState extends State<MessagesListView> {
                                 key: ValueKey('date_$stableKey'),
                                 date: FormattedDate.getChatTime(msg.createdAt),
                               ),
-                            ChatSystemEventSeparator(
-                              text: ChatSystemEventTextBuilder.build(
-                                message: msg,
-                                currentUserId: SupabaseProvider.id,
-                                otherUserName: widget.receiverUser.name,
-                              ),
+                            ChatBubble(
+                              userImgUrl:
+                                  isMe ? null : widget.receiverUser.imageUrl,
+                              receiverUser: widget.receiverUser,
+                              message: msg,
+                              onReply: widget.onReply,
+                              onEdit: widget.onEdit,
+                              itemScrollController: widget.itemScrollController,
+                              isMe: isMe,
+                              uploadProgress: currentProgress,
+                              showAvatar: showAvatar,
                             ),
+                            if (msg.clientMessageId != null)
+                              OutgoingStatus(
+                                phase: cubit.outgoingPhaseFor(
+                                  msg.clientMessageId!,
+                                ),
+                                onRetry:
+                                    () => cubit.retryMessage(
+                                      msg.clientMessageId!,
+                                    ),
+                              ),
                           ],
                         );
-                      }
-
-                      final showAvatar =
-                          ChatDateSeparatorHelper.isLastInSenderCluster<
-                            MessageModel
-                          >(
-                            messages: messages,
-                            index: msgIndex,
-                            getSenderId: (m) => m.senderId,
-                            getCreatedAt: (m) => m.createdAt,
-                          );
-
-                      final stableKey = correlationKeyFor(
-                        id: msg.id,
-                        clientMessageId: msg.clientMessageId,
-                      );
-                      return Column(
-                        key: ValueKey('item_$stableKey'),
-                        children: [
-                          if (showDateSeparator)
-                            DateSeparatorGlassmorphismWidget(
-                              key: ValueKey('date_$stableKey'),
-                              date: FormattedDate.getChatTime(msg.createdAt),
-                            ),
-                          ChatBubble(
-                            userImgUrl:
-                                isMe ? null : widget.receiverUser.imageUrl,
-                            receiverUser: widget.receiverUser,
-                            message: msg,
-                            onReply: widget.onReply,
-                            onEdit: widget.onEdit,
-                            itemScrollController: widget.itemScrollController,
-                            isMe: isMe,
-                            uploadProgress: currentProgress,
-                            showAvatar: showAvatar,
-                          ),
-                        ],
-                      );
-                    },
-                    separatorBuilder:
-                        (context, index) => __buildSeparator(index, messages),
+                      },
+                      separatorBuilder:
+                          (context, index) => __buildSeparator(index, messages),
+                    ),
                   ),
                   _buildScrollToBottomButton(context),
                 ],

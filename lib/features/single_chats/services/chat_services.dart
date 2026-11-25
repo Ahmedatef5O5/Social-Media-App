@@ -100,7 +100,7 @@ class ChatServices {
     duration: duration,
   );
 
-  Future<({String id, DateTime createdAt})> sendMessage({
+  Future<({String id, DateTime createdAt, bool isNewInsert})> sendMessage({
     required String senderId,
     required String receiverId,
     required String text,
@@ -199,6 +199,8 @@ class ChatServices {
 
   Future<void> deleteMessagesForEveryone(List<String> messageIds) =>
       _messages.deleteMessagesForEveryone(messageIds);
+
+  Future<void> markChatSeen(String peerId) => _messages.markChatSeen(peerId);
 
   Future<void> markMessagesAsRead({
     required String senderId,

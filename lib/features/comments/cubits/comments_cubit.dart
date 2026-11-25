@@ -761,6 +761,7 @@ class CommentsCubit extends Cubit<CommentsState> {
               actorName: currentUserData?.name ?? 'Someone',
               actorImageUrl: currentUserData?.imageUrl ?? '',
               postId: post.id,
+              commentId: realId,
               commentText: previewText,
             ),
           );
@@ -810,6 +811,7 @@ class CommentsCubit extends Cubit<CommentsState> {
             actorImageUrl: currentUserData?.imageUrl ?? '',
             context: 'post',
             postId: post.id,
+            commentId: realId,
           ),
         );
       }

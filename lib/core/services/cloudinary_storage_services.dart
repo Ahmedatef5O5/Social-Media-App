@@ -27,6 +27,7 @@ class CloudinaryStorageServices {
     void Function(double progress)? onProgress,
     void Function(int sentBytes, int totalBytes)? onProgressBytes,
     dio_pkg.CancelToken? cancelToken,
+    bool stickerVideo = false,
   }) async {
     if (!await file.exists()) {
       throw Exception('file_not_found: ${file.path}');
@@ -175,8 +176,10 @@ class CloudinaryStorageServices {
 
       return CloudinaryUploadResult(
         secureUrl:
-            resourceType == 'raw'
+            resourceType == 'raw' || _isAudioExtension(ext)
                 ? secureUrl
+                : stickerVideo && resourceType == 'video'
+                ? buildStickerVideoUrl(secureUrl)
                 : buildOptimizedUrl(
                   secureUrl,
                   isVideo: resourceType == 'video',
@@ -218,6 +221,21 @@ class CloudinaryStorageServices {
     const transformation = 'c_limit,w_1280,h_1280,q_auto,f_auto';
     final insertAt = idx + marker.length;
     return '${secureUrl.substring(0, insertAt)}$transformation/${secureUrl.substring(insertAt)}';
+  }
+
+  /// Fixed MP4 delivery for sticker messages. No mute transformation is used.
+  String buildStickerVideoUrl(String secureUrl) {
+    const marker = '/video/upload/';
+    if (!secureUrl.contains(marker)) {
+      throw const FormatException('Sticker video must be a Cloudinary video');
+    }
+    return secureUrl
+        .replaceFirst(
+          marker,
+          '$marker'
+          'c_limit,w_512,h_512,vc_h264:baseline,ac_aac,f_mp4/',
+        )
+        .replaceFirst(RegExp(r'\.[^.\/]+$'), '.mp4');
   }
 
   String _extractExtension(String path) {
@@ -266,4 +284,15 @@ class CloudinaryStorageServices {
     if (videoOrAudioExts.contains(ext)) return 'video';
     return 'raw';
   }
+
+  bool _isAudioExtension(String ext) => const {
+    'm4a',
+    'aac',
+    'mp3',
+    'ogg',
+    'wav',
+    'opus',
+    'flac',
+    'amr',
+  }.contains(ext);
 }
