@@ -36,7 +36,6 @@ mixin GroupMessagesStreamMixin on Cubit<GroupDetailsState> {
   void _handleSendPermissionChange();
 
   void _emitLoaded({bool force = false});
-  void _persistMessagesSnapshot(String key, List<GroupMessageModel> messages);
   Future<void> markRead();
 
   StreamSubscription? _messagesSubscription;
@@ -167,13 +166,15 @@ mixin GroupMessagesStreamMixin on Cubit<GroupDetailsState> {
             )
             .toSet();
 
-    final clearedAt = GroupChatClearStore.instance.clearedAtFor(group.id);
-
     _messagesSubscription = _services
         .getGroupMessagesStream(group.id)
         .listen(
           (messages) {
             if (myEpoch != (this as GroupDetailsCubit)._messagesEpoch) return;
+
+            final clearedAt = GroupChatClearStore.instance.clearedAtFor(
+              group.id,
+            );
 
             final visibleMessages =
                 clearedAt == null
@@ -204,8 +205,18 @@ mixin GroupMessagesStreamMixin on Cubit<GroupDetailsState> {
             );
             (this as GroupDetailsCubit)._protectedKeys =
                 reconciliation.stillUnconfirmed;
-            final List<GroupMessageModel> resolved = reconciliation.messages;
+            for (final message in enriched) {
+              final cid = message.clientMessageId;
+              if (cid != null) {
+                (this as GroupDetailsCubit)._outgoing.confirmFromSource(
+                  OutgoingKey(currentUserId, 'group', group.id, cid),
+                  message,
+                );
+              }
+            }
 
+            final List<GroupMessageModel> resolved = (this as GroupDetailsCubit)
+                ._overlayOutgoing(reconciliation.messages);
             _hasReceivedFirstStreamEvent = true;
 
             if (!isFirstEventThisTime) {
@@ -233,7 +244,13 @@ mixin GroupMessagesStreamMixin on Cubit<GroupDetailsState> {
                 _pendingMessagesSnapshot = resolved;
                 pendingNewCountNotifier.value = otherNewCount;
                 if (_messagesSnapshotKey != null) {
-                  _persistMessagesSnapshot(_messagesSnapshotKey!, resolved);
+                  unawaited(
+                    (this as GroupDetailsCubit)._handoffConfirmed(
+                      currentUserId,
+                      enriched,
+                      resolved,
+                    ),
+                  );
                 }
                 _checkRemovalAndUpdatePreview(resolved, visibleMessages);
                 return;
@@ -244,9 +261,13 @@ mixin GroupMessagesStreamMixin on Cubit<GroupDetailsState> {
             pendingNewCountNotifier.value = 0;
             _isFirstLoad = false;
             _emitLoaded();
-            if (_messagesSnapshotKey != null) {
-              _persistMessagesSnapshot(_messagesSnapshotKey!, resolved);
-            }
+            unawaited(
+              (this as GroupDetailsCubit)._handoffConfirmed(
+                currentUserId,
+                enriched,
+                resolved,
+              ),
+            );
 
             markRead();
             _checkRemovalAndUpdatePreview(resolved, visibleMessages);
@@ -371,7 +392,16 @@ mixin GroupMessagesStreamMixin on Cubit<GroupDetailsState> {
 
   void flushPendingMessages() {
     if (_pendingMessagesSnapshot.isEmpty) return;
-    cachedMessages = _pendingMessagesSnapshot;
+    cachedMessages = (this as GroupDetailsCubit)._overlayOutgoing(
+      _pendingMessagesSnapshot
+          .where(
+            (m) =>
+                !(this as GroupDetailsCubit)._canceledOutgoingCids.contains(
+                  m.clientMessageId,
+                ),
+          )
+          .toList(),
+    );
     _pendingMessagesSnapshot = [];
     pendingNewCountNotifier.value = 0;
     _emitLoaded();

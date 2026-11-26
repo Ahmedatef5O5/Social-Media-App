@@ -8,6 +8,7 @@ import 'package:social_media_app/features/group_chats/widgets/group_input_bar.da
 import 'package:social_media_app/features/group_chats/widgets/group_media_preview_screen.dart';
 import '../../../core/attachment/attachment_sheet/attachment_kind.dart';
 import '../../../core/attachment/attachment_sheet/attachment_picker_sheet.dart';
+import '../../../core/chat_shared/controllers/voice_playback_controller.dart';
 import '../../../core/chat_shared/widgets/chat_staged_file_preview.dart';
 import '../../ai_assistant/entities/ai_request_context.dart';
 import '../../ai_assistant/widgets/ai_chat_command_trigger.dart';
@@ -332,6 +333,7 @@ class _GroupChatInputBarSectionState extends State<GroupChatInputBarSection> {
                 );
               },
               onRecordingStart: () {
+                unawaited(VoicePlaybackController.instance.pauseActive());
                 if (_cubit.searchController.isActive.value) {
                   _cubit.searchController.deactivate();
                 }

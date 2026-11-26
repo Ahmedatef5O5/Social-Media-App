@@ -30,6 +30,7 @@ class GroupMessagingService {
   Future<({GroupMessageModel message, bool isNewInsert})> sendGroupMessage({
     required String groupId,
     required String groupName,
+    String? expectedSenderId,
     String? groupImageUrl,
     required String text,
     required String clientMessageId,
@@ -52,7 +53,11 @@ class GroupMessagingService {
     String? forwardedFromUserAvatar,
     List<MentionRef> mentions = const [],
   }) async {
-    final currentUser = SupabaseProvider.user!;
+    final currentUser = SupabaseProvider.user;
+    if (currentUser == null ||
+        (expectedSenderId != null && currentUser.id != expectedSenderId)) {
+      throw StateError('session_expired');
+    }
 
     final userProfile =
         await _supabase
@@ -63,6 +68,9 @@ class GroupMessagingService {
 
     final senderName = (userProfile?['name'] as String?) ?? 'Unknown';
     final senderAvatar = (userProfile?['image_url'] as String?) ?? '';
+    if (SupabaseProvider.idOrNull != currentUser.id) {
+      throw StateError('session_expired');
+    }
 
     final insertData = {
       GroupMemberColumns.groupId: groupId,
@@ -141,6 +149,10 @@ class GroupMessagingService {
 
     final newMessageId = result['id'] as String;
 
+    if (SupabaseProvider.idOrNull != currentUser.id) {
+      throw StateError('session_expired');
+    }
+
     if (isNewInsert && mentions.isNotEmpty) {
       final validDbMentions =
           mentions
@@ -163,7 +175,7 @@ class GroupMessagingService {
       }
     }
 
-    if (isNewInsert) {
+    if (isNewInsert && SupabaseProvider.idOrNull == currentUser.id) {
       unawaited(
         GroupNotificationDispatcher.instance.notifyMessage(
           messageId: newMessageId,

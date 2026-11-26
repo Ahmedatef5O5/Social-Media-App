@@ -17,8 +17,6 @@ mixin GroupMediaUploadMixin on Cubit<GroupDetailsState> {
   bool get isMember;
   GroupWhoCanSend get whoCanSend;
 
-  final Map<String, dio_pkg.CancelToken> _cancelTokens = {};
-
   Future<void> sendMessage({
     required String text,
     String messageType = 'text',
@@ -36,17 +34,11 @@ mixin GroupMediaUploadMixin on Cubit<GroupDetailsState> {
     String? forwardedFromUserName,
     String? forwardedFromUserAvatar,
   }) async {
-    // Defence in depth: the UI hides the input bar, RLS rejects the insert,
-    // and this stops text / media / voice / gif / sticker sends early.
     if (!canSendMessages) {
       replyToMessage.value = null;
       AppToast.info(AppL10n.current.groupMessagingRestrictedToast);
       return;
     }
-
-    final isOffline = await ConnectivityBannerController.notifyIfOffline();
-    if (isOffline) return;
-
     if (text.trim().isEmpty &&
         imageFile == null &&
         videoFile == null &&
@@ -55,25 +47,19 @@ mixin GroupMediaUploadMixin on Cubit<GroupDetailsState> {
         remoteImageUrl == null) {
       return;
     }
-
-    final userProfile = await _services.getUserInfo(currentUserId);
-
-    final senderName = userProfile['name'] ?? 'Me';
-    final senderAvatar = userProfile['imageUrl'] ?? '';
-
+    final accountId = currentUserId;
+    final sender =
+        group.members.where((m) => m.userId == accountId).firstOrNull;
+    final senderName = sender?.userName ?? 'Me';
+    final senderAvatar = sender?.userAvatar ?? '';
     final reply = replyToMessage.value;
     replyToMessage.value = null;
-
     final tempId = const Uuid().v4();
-
-    final cancelToken = dio_pkg.CancelToken();
-    _cancelTokens[tempId] = cancelToken;
-
     final tempMsg = GroupMessageModel(
       id: tempId,
       clientMessageId: tempId,
       groupId: group.id,
-      senderId: currentUserId,
+      senderId: accountId,
       senderName: senderName,
       senderAvatar: senderAvatar,
       text: text,
@@ -90,28 +76,52 @@ mixin GroupMediaUploadMixin on Cubit<GroupDetailsState> {
       mentions: mentions,
       replyToMessageId: reply?.id,
       replyToText:
-          (reply?.text != null && reply!.text.isNotEmpty)
-              ? reply.text
-              : reply?.caption,
+          reply?.text.isNotEmpty == true ? reply!.text : reply?.caption,
       replyToSenderId: reply?.senderId,
       replyToSenderName: reply?.senderName,
       replyToMessageType: reply?.messageType,
       replyToMediaUrl: GroupMessageModel.replyMediaUrlFrom(reply),
-
       forwardedFromUserId: forwardedFromUserId,
       forwardedFromUserName: forwardedFromUserName,
       forwardedFromUserAvatar: forwardedFromUserAvatar,
     );
-    cachedMessages = GroupDetailsCubit._reconciler.applyOptimistic(
-      cachedMessages,
-      tempMsg,
+    (this as GroupDetailsCubit)._outgoing.enqueue(
+      OutgoingPayload<GroupMessageModel>(
+        key: OutgoingKey(accountId, 'group', group.id, tempId),
+        optimistic: tempMsg,
+        text: text,
+        messageType: messageType,
+        imageFile: imageFile,
+        videoFile: videoFile,
+        voiceFile: voiceFile,
+        documentFile: documentFile,
+        remoteImageUrl: remoteImageUrl,
+        durationSeconds: durationSeconds,
+        fileName: fileName,
+        fileSizeBytes: fileSizeBytes,
+        caption: caption,
+        reply: reply,
+        mentions: mentions,
+        forwardedFromUserId: forwardedFromUserId,
+        forwardedFromUserName: forwardedFromUserName,
+        forwardedFromUserAvatar: forwardedFromUserAvatar,
+        groupName: group.name,
+        groupImageUrl: group.avatarUrl,
+        senderName: senderName,
+        senderAvatar: senderAvatar,
+        groupMemberIds:
+            group.members
+                .map((m) => m.userId)
+                .where((id) => id != accountId)
+                .toList(),
+      ),
+      GroupOutgoingAdapter(
+        _services,
+        _mediaCacheRepository,
+        _audioCompressionService,
+      ),
     );
-    (this as GroupDetailsCubit)._protectedKeys.add(
-      correlationKeyFor(id: tempId, clientMessageId: tempId),
-    );
-    _emitLoaded();
-
-    final optimisticPreview = switch (messageType) {
+    final preview = switch (messageType) {
       'image' || 'video' => caption ?? '',
       'voice' => '',
       'file' || 'document' => fileName ?? 'File',
@@ -119,285 +129,25 @@ mixin GroupMediaUploadMixin on Cubit<GroupDetailsState> {
     };
     groupListCubit.updateGroupLastMessage(
       groupId: group.id,
-      message: optimisticPreview,
+      message: preview,
       messageId: tempId,
       messageType: messageType,
       createdAt: tempMsg.createdAt,
-      lastMessageSenderId: currentUserId,
+      lastMessageSenderId: accountId,
       lastMessageSenderName: senderName,
     );
-
-    try {
-      String? uploadedImageUrl,
-          uploadedVideoUrl,
-          uploadedVoiceUrl,
-          uploadedFileUrl;
-      String? imagePublicId, videoPublicId, voicePublicId, filePublicId;
-
-      if (remoteImageUrl != null) {
-        uploadedImageUrl = remoteImageUrl;
-      } else if (imageFile != null) {
-        uploadProgressMap[tempId] = 0;
-        final result = await _services.storage.uploadFile(
-          imageFile,
-          'group_chats',
-          currentUserId,
-          filePrefix: 'group_',
-          cancelToken: cancelToken,
-          onProgress: (p) {
-            uploadProgressMap[tempId] = p;
-            (this as GroupDetailsCubit).progressNotifierFor(tempId).value = p;
-          },
-        );
-        uploadedImageUrl = result.secureUrl;
-        imagePublicId = result.publicId;
-        await _mediaCacheRepository.adoptUploadedFile(
-          uploadedImageUrl,
-          imageFile,
-        );
-        uploadProgressMap.remove(tempId);
-        (this as GroupDetailsCubit).disposeProgressNotifier(tempId);
-      }
-
-      if (videoFile != null) {
-        uploadProgressMap[tempId] = 0;
-        final result = await _services.storage.uploadFile(
-          videoFile,
-          'group_chats',
-          currentUserId,
-          filePrefix: 'group_',
-          cancelToken: cancelToken,
-          onProgress: (p) {
-            uploadProgressMap[tempId] = p;
-            (this as GroupDetailsCubit).progressNotifierFor(tempId).value = p;
-          },
-        );
-        uploadedVideoUrl = result.secureUrl;
-        videoPublicId = result.publicId;
-        await _mediaCacheRepository.adoptUploadedFile(
-          uploadedVideoUrl,
-          videoFile,
-        );
-        (this as GroupDetailsCubit).disposeProgressNotifier(tempId);
-      }
-
-      if (voiceFile != null) {
-        uploadProgressMap[tempId] = 0.0;
-        _emitLoaded();
-        final compression = await _audioCompressionService.compress(voiceFile);
-        try {
-          final result = await _services.storage.uploadFile(
-            compression.fileToUpload,
-            'group_chats',
-            currentUserId,
-            filePrefix: 'group_',
-            cancelToken: cancelToken,
-            onProgress: (p) {
-              uploadProgressMap[tempId] = p;
-              _emitLoaded();
-            },
-          );
-          uploadedVoiceUrl = result.secureUrl;
-          voicePublicId = result.publicId;
-          uploadProgressMap.remove(tempId);
-        } finally {
-          await _audioCompressionService.cleanup(compression);
-        }
-      }
-
-      if (documentFile != null) {
-        uploadProgressMap[tempId] = 0.0;
-        _emitLoaded();
-
-        final originalName =
-            fileName ?? documentFile.path.split('/').last.split('\\').last;
-        final nameWithoutExt =
-            originalName.contains('.')
-                ? originalName.substring(0, originalName.lastIndexOf('.'))
-                : originalName;
-        final safeName = nameWithoutExt.replaceAll(
-          RegExp(r'[^a-zA-Z0-9\-_]'),
-          '_',
-        );
-
-        final result = await _services.storage.uploadFile(
-          documentFile,
-          'group_chats',
-          currentUserId,
-          filePrefix: '${safeName}_',
-          cancelToken: cancelToken,
-          onProgress: (p) {
-            uploadProgressMap[tempId] = p;
-            (this as GroupDetailsCubit).progressNotifierFor(tempId).value = p;
-          },
-        );
-        uploadedFileUrl = result.secureUrl;
-        filePublicId = result.publicId;
-        await _mediaCacheRepository.adoptUploadedFile(
-          result.secureUrl,
-          documentFile,
-        );
-        uploadProgressMap.remove(tempId);
-        (this as GroupDetailsCubit).disposeProgressNotifier(tempId);
-      }
-
-      final ({GroupMessageModel message, bool isNewInsert}) sent;
-      try {
-        sent = await _services.sendGroupMessage(
-          groupId: group.id,
-          groupName: group.name,
-          groupImageUrl: group.avatarUrl,
-          text: text,
-          clientMessageId: tempId,
-          messageType: messageType,
-          imageUrl: uploadedImageUrl,
-          videoUrl: uploadedVideoUrl,
-          voiceUrl: uploadedVoiceUrl,
-          fileUrl: uploadedFileUrl,
-          fileName: fileName,
-          fileSizeBytes: fileSizeBytes,
-          caption: caption,
-          replyTo: reply,
-
-          imagePublicId: imagePublicId,
-          videoPublicId: videoPublicId,
-          voicePublicId: voicePublicId,
-          durationSeconds: durationSeconds,
-          filePublicId: filePublicId,
-          mentions: mentions,
-          forwardedFromUserId: forwardedFromUserId,
-          forwardedFromUserName: forwardedFromUserName,
-          forwardedFromUserAvatar: forwardedFromUserAvatar,
-        );
-      } catch (e) {
-        debugPrint(
-          'sendGroupMessage: unknown outcome, keeping optimistic message: $e',
-        );
-        _cancelTokens.remove(tempId);
-        uploadProgressMap.remove(tempId);
-        unawaited(ConnectivityBannerController.notifyIfOffline());
-
-        if (isClosed) return;
-
-        emit(
-          GroupDetailsError(
-            "Couldn't confirm your message was sent. It will update automatically once you're back online.",
-          ),
-        );
-        emit(
-          GroupDetailsLoaded(
-            messages: List.from(cachedMessages),
-            isMember: isMember,
-            canSendMessages: canSendMessages,
-            whoCanSend: whoCanSend,
-          ),
-        );
-        return;
-      }
-
-      final newMsg = sent.message;
-      cachedMessages = GroupDetailsCubit._reconciler.applyPointEvent(
-        cachedMessages,
-        newMsg,
-      );
-      _emitLoaded();
-
-      final memberIds =
-          group.members
-              .map((m) => m.userId)
-              .where((id) => id != currentUserId)
-              .toList();
-
-      if (sent.isNewInsert) {
-        final notificationFutures = memberIds.map(
-          (memberId) => NotificationRepository.instance.notifyGroupMessage(
-            receiverId: memberId,
-            senderId: currentUserId,
-            senderName: senderName,
-            senderImageUrl: senderAvatar,
-            groupId: group.id,
-            groupName: group.name,
-            messageBody: text.isNotEmpty ? text : (caption ?? ''),
-            messageType: messageType,
-            fileName: fileName,
-          ),
-        );
-        unawaited(
-          Future.wait(notificationFutures, eagerError: false).catchError((e) {
-            debugPrint('Notification batch error: $e');
-            return <void>[];
-          }),
-        );
-      }
-
-      final rawPreview = switch (messageType) {
-        'image' => caption ?? '',
-        'video' => caption ?? '',
-        'voice' => '',
-        'file' => fileName ?? 'File',
-        _ => text,
-      };
-
-      groupListCubit.updateGroupLastMessage(
-        groupId: group.id,
-        message: rawPreview,
-        messageId: newMsg.id,
-        messageType: messageType,
-        createdAt: newMsg.createdAt,
-        lastMessageSenderId: currentUserId,
-        lastMessageSenderName: senderName,
-      );
-      return;
-    } on UploadCanceledException {
-      return;
-    } catch (e) {
-      cachedMessages = GroupDetailsCubit._reconciler.removeById(
-        cachedMessages,
-        tempId,
-      );
-      uploadProgressMap.remove(tempId);
-
-      final isOffline = await ConnectivityBannerController.notifyIfOffline();
-
-      if (e is dio_pkg.DioException &&
-          e.type == dio_pkg.DioExceptionType.cancel) {
-        debugPrint('Upload canceled for tempId: $tempId');
-      }
-      if (e.toString().contains('session_expired')) {
-        if (isClosed) return;
-        emit(
-          GroupDetailsError('Your session has expired; please log in again'),
-        );
-        return;
-      } else {
-        debugPrint('Error uploading file: $e');
-
-        _cancelTokens.remove(tempId);
-        uploadProgressMap.remove(tempId);
-        (this as GroupDetailsCubit).disposeProgressNotifier(tempId);
-        (this as GroupDetailsCubit)._protectedKeys.remove(
-          correlationKeyFor(id: tempId, clientMessageId: tempId),
-        );
-
-        if (isClosed) return;
-
-        if (!isOffline) {
-          emit(GroupDetailsError(SupabaseErrorMapper.toUserMessage(e)));
-        }
-
-        emit(
-          GroupDetailsLoaded(
-            messages: List.from(cachedMessages),
-            isMember: isMember,
-            canSendMessages: canSendMessages,
-            whoCanSend: whoCanSend,
-          ),
-        );
-      }
-    }
   }
 
   Future<void> deleteMessage(String messageId) async {
+    if ((this as GroupDetailsCubit).outgoingPhaseFor(messageId) != null) {
+      cancelUpload(messageId);
+      return;
+    }
+    final target = cachedMessages.where((m) => m.id == messageId).firstOrNull;
+    final cid = target?.clientMessageId;
+    if (cid != null) {
+      (this as GroupDetailsCubit).discardConfirmedOutgoing(cid);
+    }
     cachedMessages = GroupDetailsCubit._reconciler.removeById(
       cachedMessages,
       messageId,
@@ -407,37 +157,22 @@ mixin GroupMediaUploadMixin on Cubit<GroupDetailsState> {
   }
 
   void cancelUpload(String tempId) {
-    if (_cancelTokens.containsKey(tempId)) {
-      _cancelTokens[tempId]!.cancel('User canceled upload');
-
-      _cancelTokens.remove(tempId);
-      uploadProgressMap.remove(tempId);
-      (this as GroupDetailsCubit).disposeProgressNotifier(tempId);
-      cachedMessages = GroupDetailsCubit._reconciler.removeById(
-        cachedMessages,
-        tempId,
-      );
-      (this as GroupDetailsCubit)._protectedKeys.remove(
-        correlationKeyFor(id: tempId, clientMessageId: tempId),
-      );
-
-      emit(
-        GroupDetailsLoaded(
-          messages: List.from(cachedMessages),
-          isMember: isMember,
-          canSendMessages: canSendMessages,
-          whoCanSend: whoCanSend,
-        ),
-      );
-    }
-  }
-
-  @override
-  Future<void> close() {
-    for (final token in _cancelTokens.values) {
-      token.cancel('User left the chat screen');
-    }
-    _cancelTokens.clear();
-    return super.close();
+    final coordinator = (this as GroupDetailsCubit)._outgoing;
+    final key = OutgoingKey(currentUserId, 'group', group.id, tempId);
+    final committing =
+        coordinator.find<GroupMessageModel>(key)?.phase ==
+        OutgoingPhase.committing;
+    coordinator.cancel(key);
+    if (committing) return;
+    (this as GroupDetailsCubit)._canceledOutgoingCids.add(tempId);
+    cachedMessages = GroupDetailsCubit._reconciler.applyRemoval(
+      cachedMessages,
+      id: tempId,
+      clientMessageId: tempId,
+    );
+    (this as GroupDetailsCubit)._protectedKeys.remove(
+      correlationKeyFor(id: tempId, clientMessageId: tempId),
+    );
+    _emitLoaded(force: true);
   }
 }

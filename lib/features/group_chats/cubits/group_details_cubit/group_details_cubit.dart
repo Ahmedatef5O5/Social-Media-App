@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:dio/dio.dart' as dio_pkg;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -11,10 +10,11 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/cache/repository/media_cache_repository.dart';
 import '../../../../core/cache/services/messages_snapshot_cache.dart';
 import '../../../../core/chat_shared/helpers/message_reaction_preview_helper.dart';
-import '../../../../core/errors/exceptions.dart';
 import '../../../../core/errors/supabase_error_mapper.dart';
 import '../../../../core/helpers/safe_emit_mixin.dart';
 import '../../../../core/messaging/message_reconciler.dart';
+import '../../../../core/messaging/outgoing_message_coordinator.dart';
+import '../../../../core/messaging/group_outgoing_adapter.dart';
 import '../../../../core/presence/models/chat_action_type.dart';
 import '../../../../core/services/fcm_services.dart';
 import '../../../../core/supabase/supabase_provider.dart';
@@ -23,7 +23,6 @@ import '../../../../core/toast/app_toast.dart';
 import '../../../../core/utilities/supabase_constants.dart';
 import '../../../../core/audio/voice_recorder/services/audio_compression_service.dart';
 import '../../../../core/helpers/selected_message_star_controller.dart';
-import '../../../notifications/repository/notifications_repository.dart';
 import '../../../reactions/services/reaction_profile_resolver.dart';
 import '../../helpers/group_chat_clear_store.dart';
 import '../../helpers/group_role_resolver.dart';
@@ -64,6 +63,8 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
 
   @override
   final AudioCompressionService _audioCompressionService;
+  final OutgoingMessageCoordinator _outgoing;
+  final String _accountId;
 
   static final _snapshotCache = MessagesSnapshotCache<GroupMessageModel>(
     toCacheJson: (m) => m.toCacheJson(),
@@ -87,6 +88,7 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
   );
 
   Set<String> _protectedKeys = {};
+  final Set<String> _canceledOutgoingCids = {};
 
   GroupDetailsCubit(
     this._services,
@@ -94,10 +96,124 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
     this.groupListCubit,
     this._mediaCacheRepository, {
     AudioCompressionService? audioCompressionService,
+    OutgoingMessageCoordinator? outgoingCoordinator,
+    String Function()? currentUserIdProvider,
   }) : _audioCompressionService =
            audioCompressionService ?? AudioCompressionService(),
+       _outgoing = outgoingCoordinator ?? OutgoingMessageCoordinator.instance,
+       _accountId = (currentUserIdProvider ?? (() => SupabaseProvider.id))(),
        super(GroupDetailsLoading()) {
     WidgetsBinding.instance.addObserver(this);
+    _outgoing.addListener(_onOutgoingChanged);
+    _onOutgoingChanged();
+  }
+
+  String? _outgoingVisualSignature;
+  void _onOutgoingChanged() {
+    if (isClosed) return;
+    final accountId = _accountId;
+    final ops = _outgoing.forConversation<GroupMessageModel>(
+      accountId,
+      'group',
+      group.id,
+    );
+    final progressIds = <String>{};
+    for (final op in ops) {
+      final cid = op.payload.key.cid;
+      if ((op.phase == OutgoingPhase.preparing ||
+              op.phase == OutgoingPhase.uploading) &&
+          (op.payload.imageFile != null ||
+              op.payload.videoFile != null ||
+              op.payload.voiceFile != null ||
+              op.payload.documentFile != null)) {
+        progressIds.add(cid);
+        uploadProgressMap[cid] = op.progress ?? 0;
+        progressNotifierFor(cid).value = op.progress ?? 0;
+      }
+    }
+    for (final cid in uploadProgressMap.keys.toList()) {
+      if (!progressIds.contains(cid)) {
+        uploadProgressMap.remove(cid);
+        disposeProgressNotifier(cid);
+      }
+    }
+    final signature = ops
+        .map(
+          (o) =>
+              '${o.payload.key.cid}:${o.phase}:${o.confirmed == null ? '' : 'confirmed'}',
+        )
+        .join('|');
+    if (ops.isEmpty && _outgoingVisualSignature == null) {
+      _outgoingVisualSignature = '';
+      return;
+    }
+    if (signature == _outgoingVisualSignature) return;
+    _outgoingVisualSignature = signature;
+    final activeCids = ops.map((o) => o.payload.key.cid).toSet();
+    final clearedAt = GroupChatClearStore.instance.clearedAtFor(group.id);
+    cachedMessages =
+        cachedMessages
+            .where(
+              (m) =>
+                  (clearedAt == null || m.createdAt.isAfter(clearedAt)) &&
+                  (m.clientMessageId == null ||
+                      m.id != m.clientMessageId ||
+                      activeCids.contains(m.clientMessageId)),
+            )
+            .toList();
+    cachedMessages = _overlayOutgoing(cachedMessages);
+    _emitLoaded(force: true);
+  }
+
+  List<GroupMessageModel> _overlayOutgoing(List<GroupMessageModel> source) {
+    final accountId = _accountId;
+    final clearedAt = GroupChatClearStore.instance.clearedAtFor(group.id);
+    var result =
+        source
+            .where((m) => clearedAt == null || m.createdAt.isAfter(clearedAt))
+            .toList();
+    for (final op in _outgoing.forConversation<GroupMessageModel>(
+      accountId,
+      'group',
+      group.id,
+    )) {
+      if (clearedAt != null &&
+          !op.payload.optimistic.createdAt.isAfter(clearedAt)) {
+        continue;
+      }
+      result = _reconciler.applyPointEvent(
+        result,
+        op.confirmed ?? op.payload.optimistic,
+      );
+      _protectedKeys.add(
+        correlationKeyFor(
+          id: op.payload.key.cid,
+          clientMessageId: op.payload.key.cid,
+        ),
+      );
+    }
+    return result;
+  }
+
+  Future<void> _handoffConfirmed(
+    String accountId,
+    List<GroupMessageModel> source,
+    List<GroupMessageModel> visible,
+  ) async {
+    await _snapshotCache.persistAndWait(
+      'group_messages_snapshot_${group.id}',
+      visible
+          .where((m) => m.clientMessageId == null || m.id != m.clientMessageId)
+          .toList(),
+    );
+    for (final m in source) {
+      final cid = m.clientMessageId;
+      if (cid != null) {
+        _outgoing.releaseDelivered(
+          OutgoingKey(accountId, 'group', group.id, cid),
+        );
+      }
+    }
   }
 
   int _messagesEpoch = 0;
@@ -148,7 +264,7 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
   final ValueNotifier<String?> highlightedMessageId = ValueNotifier(null);
 
   @override
-  String get currentUserId => SupabaseProvider.id;
+  String get currentUserId => _accountId;
   @override
   bool isMember = true;
 
@@ -203,6 +319,7 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
 
   Future<void> init() async {
     _messagesSnapshotKey = 'group_messages_snapshot_${group.id}';
+    _onOutgoingChanged();
 
     final listState = groupListCubit.state;
     final liveGroup =
@@ -216,7 +333,11 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
     whoCanSend = liveGroup.whoCanSend;
     myRole = liveGroup.myRole;
 
-    final rawDiskMessages = _readMessagesSnapshot(_messagesSnapshotKey!);
+    final clearedAt = GroupChatClearStore.instance.clearedAtFor(group.id);
+    final rawDiskMessages =
+        _readMessagesSnapshot(_messagesSnapshotKey!)
+            .where((m) => clearedAt == null || m.createdAt.isAfter(clearedAt))
+            .toList();
     if (rawDiskMessages.isNotEmpty) {
       final diskMessages = _reconciler.dedupe(rawDiskMessages);
 
@@ -230,19 +351,19 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
         }
       }
 
-      cachedMessages = diskMessages;
+      cachedMessages = _overlayOutgoing(diskMessages);
       _isFirstLoad = false;
       emit(
         GroupDetailsLoaded(
           messages: cachedMessages,
-          uploadProgress: uploadProgressMap,
+          uploadProgress: Map.of(uploadProgressMap),
           isMember: isMember,
           canSendMessages: canSendMessages,
           whoCanSend: whoCanSend,
         ),
       );
     } else {
-      emit(GroupDetailsLoading());
+      if (cachedMessages.isEmpty) emit(GroupDetailsLoading());
     }
 
     if (isMember) {
@@ -282,7 +403,7 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
     emit(
       GroupDetailsLoaded(
         messages: cachedMessages,
-        uploadProgress: uploadProgressMap,
+        uploadProgress: Map.of(uploadProgressMap),
         isMember: isMember,
         canSendMessages: canSendMessages,
         whoCanSend: whoCanSend,
@@ -295,7 +416,12 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
 
   @override
   void _persistMessagesSnapshot(String key, List<GroupMessageModel> messages) {
-    return _snapshotCache.persist(key, messages);
+    return _snapshotCache.persist(
+      key,
+      messages
+          .where((m) => m.clientMessageId == null || m.id != m.clientMessageId)
+          .toList(),
+    );
   }
 
   List<GroupMessageModel> _readMessagesSnapshot(String key) {
@@ -358,8 +484,23 @@ class GroupDetailsCubit extends Cubit<GroupDetailsState>
     uploadProgressNotifiers.remove(messageId)?.dispose();
   }
 
+  OutgoingPhase? outgoingPhaseFor(String cid) =>
+      _outgoing
+          .find<GroupMessageModel>(
+            OutgoingKey(currentUserId, 'group', group.id, cid),
+          )
+          ?.phase;
+
+  void retryMessage(String cid) =>
+      _outgoing.retry(OutgoingKey(currentUserId, 'group', group.id, cid));
+
+  void discardConfirmedOutgoing(String cid) => _outgoing.discardConfirmed(
+    OutgoingKey(currentUserId, 'group', group.id, cid),
+  );
+
   @override
   Future<void> close() async {
+    _outgoing.removeListener(_onOutgoingChanged);
     WidgetsBinding.instance.removeObserver(this);
     final latestServerTime =
         cachedMessages.isNotEmpty ? cachedMessages.first.createdAt : null;
