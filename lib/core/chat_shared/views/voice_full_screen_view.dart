@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -40,138 +39,52 @@ class _VoiceFullScreenViewState extends State<VoiceFullScreenView> {
   String get _voiceUrl => widget.item.voiceUrl ?? '';
   VideoPlayerController? get _controller => _voice.controllerFor(_voiceUrl);
 
-  bool _isPlaying = false;
-  bool _isInitialized = false;
-  bool _isLoading = false;
+  bool get _isPlaying => _controller?.value.isPlaying ?? false;
+  bool get _isInitialized => _controller?.value.isInitialized ?? false;
+  bool get _isLoading => _voice.loading(_voiceUrl);
 
-  static const List<double> _speeds = [1.0, 1.25, 1.5, 1.75, 2.0];
+  static const _speeds = [1.0, 1.25, 1.5, 1.75, 2.0];
   int _speedIndex = 0;
   double get _currentSpeed => _speeds[_speedIndex];
 
   @override
   void initState() {
     super.initState();
-    _voice.activeVoiceUrl.addListener(_onActiveVoiceChanged);
-
-    if (_voice.cache.containsKey(_voiceUrl)) {
-      _isInitialized = true;
-      _isPlaying = _controller!.value.isPlaying;
-      _controller!.addListener(_onControllerUpdate);
-    } else {
-      _voice.fetchDuration(_voiceUrl).then((_) {
-        if (mounted) setState(() {});
-      });
-    }
+    _voice.addListener(_onUpdate);
   }
+
+  void _onUpdate() => setState(() {});
 
   @override
   void didUpdateWidget(covariant VoiceFullScreenView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isActive == widget.isActive) return;
-
-    if (widget.isActive) {
-      if (_isInitialized && _controller != null && !_isPlaying) {
-        _togglePlayback();
-      }
-    } else if (_isPlaying) {
-      _controller?.pause();
-      _voice.markStopped(_voiceUrl);
-      setState(() => _isPlaying = false);
-    }
-  }
-
-  void _onActiveVoiceChanged() {
-    final active = _voice.activeVoiceUrl.value;
-    if (active != _voiceUrl && _isPlaying) {
-      setState(() => _isPlaying = false);
-    }
-  }
-
-  void _onControllerUpdate() {
-    if (!mounted) return;
-    final ctrl = _controller;
-    if (ctrl == null) return;
-
-    final pos = ctrl.value.position;
-    final dur = ctrl.value.duration;
-
-    if (dur > Duration.zero && pos >= dur) {
-      ctrl.seekTo(Duration.zero);
-      ctrl.pause();
-      _voice.markStopped(_voiceUrl);
-      setState(() => _isPlaying = false);
-    } else {
-      setState(() {});
+    if (oldWidget.isActive && !widget.isActive && _voice.owns(_voiceUrl)) {
+      unawaited(_voice.pauseActive());
+    } else if (!oldWidget.isActive &&
+        widget.isActive &&
+        _isInitialized &&
+        !_isPlaying) {
+      unawaited(_togglePlayback());
     }
   }
 
   Future<void> _cycleSpeed() async {
     setState(() => _speedIndex = (_speedIndex + 1) % _speeds.length);
-    if (_isInitialized && _controller != null) {
-      await _controller!.setPlaybackSpeed(_currentSpeed);
-    }
+    if (_isInitialized) await _controller!.setPlaybackSpeed(_currentSpeed);
   }
 
-  Future<void> _togglePlayback() async {
-    if (_isInitialized && _controller != null) {
-      if (_isPlaying) {
-        _controller!.pause();
-        _voice.markStopped(_voiceUrl);
-        setState(() => _isPlaying = false);
-      } else {
-        _voice.setActive(_voiceUrl);
-        await _controller!.setPlaybackSpeed(_currentSpeed);
-        if (!mounted) return;
-        _controller!.play();
-        setState(() => _isPlaying = true);
-      }
-      return;
-    }
-
-    setState(() => _isLoading = true);
-
-    final localPath = await context
-        .read<MediaCacheRepository>()
-        .resolveLocalPath(_voiceUrl);
-
-    final controller =
-        localPath != null
-            ? VideoPlayerController.file(File(localPath))
-            : VideoPlayerController.networkUrl(Uri.parse(_voiceUrl));
-
-    try {
-      await controller.initialize();
-    } catch (e) {
-      debugPrint('Voice init error: $e');
-      if (mounted) setState(() => _isLoading = false);
-      return;
-    }
-
-    if (!mounted) {
-      await controller.dispose();
-      return;
-    }
-
-    controller.addListener(_onControllerUpdate);
-    _voice.register(_voiceUrl, controller);
-    _voice.setActive(_voiceUrl);
-    await controller.setPlaybackSpeed(_currentSpeed);
-    await controller.play();
-
-    if (mounted) {
-      setState(() {
-        _isInitialized = true;
-        _isLoading = false;
-        _isPlaying = true;
-      });
-    }
-  }
+  Future<void> _togglePlayback() => _voice.toggle(
+    _voiceUrl,
+    _voiceUrl,
+    _currentSpeed,
+    context.read<MediaCacheRepository>(),
+  );
 
   Duration? get _effectiveDuration {
     final ctrl = _controller;
     if (ctrl != null &&
         ctrl.value.isInitialized &&
-        ctrl.value.duration >= VoicePlaybackController.minReliableDuration) {
+        ctrl.value.duration >= const Duration(seconds: 1)) {
       return ctrl.value.duration;
     }
     if (widget.item.durationSeconds != null &&
@@ -179,8 +92,7 @@ class _VoiceFullScreenViewState extends State<VoiceFullScreenView> {
       return Duration(seconds: widget.item.durationSeconds!);
     }
     final cached = _voice.durationCache[_voiceUrl];
-    if (cached != null &&
-        cached >= VoicePlaybackController.minReliableDuration) {
+    if (cached != null && cached >= const Duration(seconds: 1)) {
       return cached;
     }
     return null;
@@ -194,10 +106,9 @@ class _VoiceFullScreenViewState extends State<VoiceFullScreenView> {
 
   @override
   void dispose() {
-    _voice.activeVoiceUrl.removeListener(_onActiveVoiceChanged);
-    _controller?.removeListener(_onControllerUpdate);
+    _voice.removeListener(_onUpdate);
 
-    if (_voice.activeVoiceUrl.value == _voiceUrl) {
+    if (_voice.owns(_voiceUrl)) {
       _voice.pauseActive();
     }
 
@@ -348,7 +259,7 @@ class _VoiceFullScreenViewState extends State<VoiceFullScreenView> {
                                 onSeek:
                                     _isInitialized && _controller != null
                                         ? (target) =>
-                                            _controller!.seekTo(target)
+                                            _voice.seek(_voiceUrl, target)
                                         : null,
                               ),
                             ),

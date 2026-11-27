@@ -35,6 +35,7 @@ class _WaveformProgressBarState extends State<WaveformProgressBar>
   late final AnimationController _progressCtrl;
   late Animation<double> _progressAnim;
   double _targetProgress = 0;
+  double? _dragProgress;
 
   double get _rawProgress =>
       widget.duration.inMilliseconds > 0
@@ -56,6 +57,7 @@ class _WaveformProgressBarState extends State<WaveformProgressBar>
   @override
   void didUpdateWidget(covariant WaveformProgressBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_dragProgress != null) return;
     final next = _rawProgress;
     final isSeek = (next - _targetProgress).abs() > 0.2;
     if ((next - _targetProgress).abs() < 0.0005) return;
@@ -84,21 +86,41 @@ class _WaveformProgressBarState extends State<WaveformProgressBar>
     super.dispose();
   }
 
-  void _handleSeekAt(Offset globalPosition) {
-    if (widget.onSeek == null || widget.duration <= Duration.zero) return;
+  double? _progressAt(Offset globalPosition) {
+    if (widget.onSeek == null || widget.duration <= Duration.zero) return null;
     final box = _boxKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
+    if (box == null || !box.hasSize) return null;
     final local = box.globalToLocal(globalPosition);
-    final ratio = (local.dx / box.size.width).clamp(0.0, 1.0);
-    widget.onSeek!(widget.duration * ratio);
+    return (local.dx / box.size.width).clamp(0.0, 1.0);
+  }
+
+  void _previewSeek(Offset position) {
+    final progress = _progressAt(position);
+    if (progress == null) return;
+    setState(() => _dragProgress = progress);
+  }
+
+  void _commitSeek() {
+    final progress = _dragProgress;
+    if (progress == null) return;
+    _dragProgress = null;
+    _targetProgress = progress;
+    _progressCtrl.stop();
+    setState(() => _progressAnim = AlwaysStoppedAnimation(progress));
+    widget.onSeek?.call(widget.duration * progress);
   }
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (d) => _handleSeekAt(d.globalPosition),
-      onHorizontalDragUpdate: (d) => _handleSeekAt(d.globalPosition),
+      onTapDown: (d) => _previewSeek(d.globalPosition),
+      onTapUp: (_) => _commitSeek(),
+      onTapCancel: () => setState(() => _dragProgress = null),
+      onHorizontalDragStart: (d) => _previewSeek(d.globalPosition),
+      onHorizontalDragUpdate: (d) => _previewSeek(d.globalPosition),
+      onHorizontalDragEnd: (_) => _commitSeek(),
+      onHorizontalDragCancel: () => setState(() => _dragProgress = null),
       child: SizedBox(
         key: _boxKey,
         height: widget.height,
@@ -112,7 +134,7 @@ class _WaveformProgressBarState extends State<WaveformProgressBar>
                 inactiveColor: widget.inactiveColor,
                 barWidth: widget.barWidth,
                 gap: widget.gap,
-                progress: _progressAnim.value,
+                progress: _dragProgress ?? _progressAnim.value,
               ),
             );
           },

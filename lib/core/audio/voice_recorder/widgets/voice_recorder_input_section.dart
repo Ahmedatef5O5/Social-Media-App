@@ -428,10 +428,30 @@ class _VoiceRecorderInputSectionState extends State<VoiceRecorderInputSection> {
           clipBehavior: Clip.none,
           alignment: Alignment.bottomCenter,
           children: [
-            if (isRecordingUnlocked)
+            if (isRecordingUnlocked || isLocked)
               Positioned(
                 bottom: 58,
-                child: LockIndicatorPill(progress: _lockProgress),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder:
+                      (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: ScaleTransition(scale: animation, child: child),
+                      ),
+                  child:
+                      isLocked
+                          ? const LockIndicatorPill(
+                            key: ValueKey('recording_locked'),
+                            progress: 1,
+                            locked: true,
+                          )
+                          : LockIndicatorPill(
+                            key: const ValueKey('recording_drag'),
+                            progress: _lockProgress,
+                          ),
+                ),
               ),
 
             Padding(
