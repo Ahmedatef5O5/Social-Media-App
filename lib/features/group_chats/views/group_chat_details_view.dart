@@ -1,3 +1,4 @@
+import '../../../core/chat_shared/controllers/voice_playback_controller.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -288,6 +289,7 @@ class _GroupChatDetailsBodyState extends State<_GroupChatDetailsBody> {
 
   @override
   void dispose() {
+    VoicePlaybackController.instance.clearCache();
     _groupDetailsCubit.markRead();
     _groupListCubit.resetGroupUnreadCount(widget.group.id);
 

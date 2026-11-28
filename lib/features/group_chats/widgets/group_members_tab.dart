@@ -150,6 +150,12 @@ class _GroupMembersTabState extends State<GroupMembersTab> {
                         IconButton.filledTonal(
                           tooltip: context.l10n.addMembers,
                           onPressed: widget.onAddMembers,
+                          style: IconButton.styleFrom(
+                            backgroundColor: theme.primaryColor.withValues(
+                              alpha: 0.12,
+                            ),
+                            foregroundColor: theme.primaryColor,
+                          ),
                           icon: const Icon(Icons.person_add_alt_1_rounded),
                         ),
                       ],

@@ -1,12 +1,19 @@
 class GroupAddMembersResult {
   final List<String> added;
   final List<String> failed;
+  final List<String> alreadyActive;
 
-  const GroupAddMembersResult({required this.added, required this.failed});
+  const GroupAddMembersResult({
+    required this.added,
+    required this.failed,
+    this.alreadyActive = const [],
+  });
 
   bool get isFullSuccess => failed.isEmpty;
-  bool get isPartialSuccess => added.isNotEmpty && failed.isNotEmpty;
-  bool get isFullFailure => added.isEmpty && failed.isNotEmpty;
+  bool get isPartialSuccess =>
+      (added.isNotEmpty || alreadyActive.isNotEmpty) && failed.isNotEmpty;
+  bool get isFullFailure =>
+      added.isEmpty && alreadyActive.isEmpty && failed.isNotEmpty;
 }
 
 class GroupMembersUnavailableException implements Exception {

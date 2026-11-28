@@ -192,12 +192,22 @@ class GroupMembershipService {
       'promote_group_member_to_admin',
       params: {'p_group_id': groupId, 'p_target_user_id': targetUserId},
     );
+    await logGroupChange(
+      groupId: groupId,
+      type: 'group_admin_promoted',
+      targetId: targetUserId,
+    );
   }
 
   Future<void> demoteAdmin(String groupId, String targetUserId) async {
     await _supabase.rpc(
       'demote_group_admin',
       params: {'p_group_id': groupId, 'p_target_user_id': targetUserId},
+    );
+    await logGroupChange(
+      groupId: groupId,
+      type: 'group_admin_demoted',
+      targetId: targetUserId,
     );
   }
 
@@ -223,50 +233,20 @@ class GroupMembershipService {
       return const GroupAddMembersResult(added: [], failed: []);
     }
 
-    final added = <String>[];
-    final failed = <String>[];
-
-    for (final uid in userIds) {
-      try {
-        await _supabase.from(SupabaseConstants.groupMembers).upsert(
-          {
-            GroupMemberColumns.groupId: groupId,
-            GroupMemberColumns.userId: uid,
-            'role': 'member',
-            GroupMemberColumns.membershipStatus: 'active',
-            GroupMemberColumns.leftAt: null,
-            GroupMemberColumns.joinedAt:
-                DateTime.now().toUtc().toIso8601String(),
-          },
-          onConflict:
-              '${GroupMemberColumns.groupId},${GroupMemberColumns.userId}',
-        );
-        added.add(uid);
-      } on PostgrestException catch (e) {
-        if (e.code == '42501') {
-          failed.add(uid);
-        } else {
-          rethrow;
-        }
-      }
-    }
-
-    if (added.isNotEmpty) {
-      final names = await fetchUserNames([currentUserId, ...added]);
-      final actorName = names[currentUserId] ?? 'Someone';
-      for (final uid in added) {
-        await sendSystemEvent(
-          groupId: groupId,
-          type: 'member_added',
-          actorId: currentUserId,
-          actorName: actorName,
-          targetId: uid,
-          targetName: names[uid] ?? 'Unknown',
-        );
-      }
-    }
-
-    return GroupAddMembersResult(added: added, failed: failed);
+    final result =
+        await _supabase.rpc(
+              'add_group_members_v2',
+              params: {
+                'p_group_id': groupId,
+                'p_user_ids': userIds.toSet().toList(),
+              },
+            )
+            as Map<String, dynamic>;
+    return GroupAddMembersResult(
+      added: List<String>.from(result['added'] as List),
+      alreadyActive: List<String>.from(result['already_active'] as List),
+      failed: List<String>.from(result['failed'] as List),
+    );
   }
 
   Future<void> removeMember(
@@ -359,13 +339,25 @@ class GroupMembershipService {
     String? name,
     String? avatarUrl,
   }) async {
-    await _supabase
-        .from(SupabaseConstants.groups)
-        .update({
-          if (name != null) 'name': name,
-          if (avatarUrl != null) 'avatar_url': avatarUrl,
-        })
-        .eq('id', groupId);
+    final response =
+        await _supabase
+            .from(SupabaseConstants.groups)
+            .update({
+              if (name != null) 'name': name,
+              if (avatarUrl != null) 'avatar_url': avatarUrl,
+            })
+            .eq('id', groupId)
+            .select();
+    if (response.isEmpty) {
+      throw Exception('Database update blocked by RLS Policy!');
+    }
+    if (name != null) {
+      await logGroupChange(
+        groupId: groupId,
+        type: 'group_name_changed',
+        value: name,
+      );
+    }
   }
 
   /// Permanently deletes the group and everything attached to it
@@ -411,6 +403,7 @@ class GroupMembershipService {
       if (response.isEmpty) {
         throw Exception('Database update blocked by RLS Policy!');
       }
+      await logGroupChange(groupId: groupId, type: 'group_avatar_changed');
     } catch (e) {
       debugPrint('Error updating group avatar: $e');
       rethrow;
@@ -418,10 +411,20 @@ class GroupMembershipService {
   }
 
   Future<void> updateGroupTitle(String groupId, String? title) async {
-    await _supabase
-        .from(SupabaseConstants.groups)
-        .update({GroupColumns.title: title})
-        .eq('id', groupId);
+    final response =
+        await _supabase
+            .from(SupabaseConstants.groups)
+            .update({GroupColumns.title: title})
+            .eq('id', groupId)
+            .select();
+    if (response.isEmpty) {
+      throw Exception('Database update blocked by RLS Policy!');
+    }
+    await logGroupChange(
+      groupId: groupId,
+      type: title == null ? 'group_title_removed' : 'group_title_changed',
+      value: title,
+    );
   }
 
   Future<void> removeGroupAvatar(String groupId) async {
@@ -434,6 +437,7 @@ class GroupMembershipService {
     if (response.isEmpty) {
       throw Exception('Database update blocked by RLS Policy!');
     }
+    await logGroupChange(groupId: groupId, type: 'group_avatar_removed');
   }
 
   Future<bool> getMyMuteStatus(String groupId) async {
@@ -546,6 +550,7 @@ class GroupMembershipService {
     required String actorName,
     String? targetId,
     String? targetName,
+    String? value,
   }) async {
     await _supabase.from(SupabaseConstants.groupMessages).insert({
       GroupMemberColumns.groupId: groupId,
@@ -555,8 +560,10 @@ class GroupMembershipService {
         type: type,
         actorName: actorName,
         targetName: targetName,
+        value: value,
       ),
       'message_type': GroupMessageModel.systemEventType,
+
       if (targetId != null) 'target_id': targetId,
       if (targetName != null) 'target_name': targetName,
 
@@ -566,14 +573,39 @@ class GroupMembershipService {
         'actor_name': actorName,
         if (targetId != null) 'target_id': targetId,
         if (targetName != null) 'target_name': targetName,
+        if (value != null) 'value': value,
       },
     });
+  }
+
+  Future<void> logGroupChange({
+    required String groupId,
+    required String type,
+    String? targetId,
+    String? value,
+  }) async {
+    try {
+      final ids = [currentUserId, if (targetId != null) targetId];
+      final names = await fetchUserNames(ids);
+      await sendSystemEvent(
+        groupId: groupId,
+        type: type,
+        actorId: currentUserId,
+        actorName: names[currentUserId] ?? 'Someone',
+        targetId: targetId,
+        targetName: targetId == null ? null : names[targetId] ?? 'Unknown',
+        value: value,
+      );
+    } catch (e) {
+      debugPrint('Could not log group event $type: $e');
+    }
   }
 
   String _buildFallbackEventText({
     required String type,
     required String actorName,
     String? targetName,
+    String? value,
   }) {
     switch (type) {
       case 'member_added':
@@ -584,6 +616,22 @@ class GroupMembershipService {
         return '$actorName left the group';
       case 'member_joined_via_invite':
         return '$actorName joined via invite link';
+      case 'group_name_changed':
+        return '$actorName changed the group name to $value';
+      case 'group_title_changed':
+        return '$actorName changed the group title to $value';
+      case 'group_title_removed':
+        return '$actorName removed the group title';
+      case 'group_avatar_changed':
+        return '$actorName changed the group photo';
+      case 'group_avatar_removed':
+        return '$actorName removed the group photo';
+      case 'group_admin_promoted':
+        return '$actorName made $targetName an admin';
+      case 'group_admin_demoted':
+        return '$actorName removed $targetName as admin';
+      case 'group_who_can_post_changed':
+        return '$actorName changed who can post to $value';
       default:
         return '$actorName updated the group';
     }

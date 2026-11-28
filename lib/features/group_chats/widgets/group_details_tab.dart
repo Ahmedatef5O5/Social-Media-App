@@ -25,7 +25,8 @@ class GroupDetailsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final locale = Localizations.localeOf(context).toString();
-    final created = DateFormat.yMMMMd(
+    final created = DateFormat(
+      'd MMMM y',
       locale,
     ).format(profile.createdAt.toLocal());
     final muted = theme.colorScheme.onSurfaceVariant;

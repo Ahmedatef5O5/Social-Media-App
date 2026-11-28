@@ -1,3 +1,5 @@
+import '../../../core/errors/supabase_error_mapper.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
 import '../../../core/toast/app_toast.dart';
@@ -79,6 +81,7 @@ class _AddGroupMembersViewState extends State<AddGroupMembersView> {
         currentUserId: widget.currentUserId,
       );
 
+      if (!mounted) return;
       if (result.isFullSuccess) {
         if (mounted) Navigator.pop(context);
       } else if (result.isPartialSuccess) {
@@ -99,7 +102,12 @@ class _AddGroupMembersViewState extends State<AddGroupMembersView> {
         );
       }
     } catch (e) {
-      AppToast.error(context.l10n.failedToAddMembers);
+      if (!mounted) return;
+      AppToast.error(
+        e is PostgrestException
+            ? SupabaseErrorMapper.toUserMessage(e)
+            : context.l10n.failedToAddMembers,
+      );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }

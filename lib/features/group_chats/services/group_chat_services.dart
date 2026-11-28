@@ -37,8 +37,7 @@ class GroupChatServices {
   }) : _membership = membershipService ?? GroupMembershipService(),
        _messaging = messagingService ?? GroupMessagingService(),
        _presence = presenceService ?? GroupPresenceService() {
-    _invite =
-        inviteService ?? GroupInviteService(membershipService: _membership);
+    _invite = inviteService ?? GroupInviteService();
   }
 
   final GroupMembershipService _membership;
@@ -208,6 +207,7 @@ class GroupChatServices {
   Future<({GroupMessageModel message, bool isNewInsert})> sendGroupMessage({
     required String groupId,
     required String groupName,
+    String? expectedSenderId,
     String? groupImageUrl,
     required String text,
     required String clientMessageId,
@@ -232,6 +232,7 @@ class GroupChatServices {
   }) => _messaging.sendGroupMessage(
     groupId: groupId,
     groupName: groupName,
+    expectedSenderId: expectedSenderId,
     groupImageUrl: groupImageUrl,
     text: text,
     clientMessageId: clientMessageId,

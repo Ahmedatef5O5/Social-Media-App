@@ -4,14 +4,9 @@ import '../../../core/utilities/supabase_constants.dart';
 import '../models/group_invite_preview.dart';
 import '../models/group_invite_state.dart';
 import '../models/group_model.dart';
-import 'group_membership_service.dart';
 
 class GroupInviteService {
-  GroupInviteService({GroupMembershipService? membershipService})
-    : _membershipService = membershipService ?? GroupMembershipService();
-
   final _supabase = SupabaseProvider.client;
-  final GroupMembershipService _membershipService;
 
   String get currentUserId => SupabaseProvider.id;
 
@@ -86,18 +81,11 @@ class GroupInviteService {
   Future<GroupModel> joinGroupViaInvite(String inviteHash) async {
     final row =
         await _supabase
-            .rpc('join_group_via_invite', params: {'p_invite_hash': inviteHash})
+            .rpc(
+              'join_group_via_invite_v2',
+              params: {'p_invite_hash': inviteHash},
+            )
             .single();
-    final group = GroupModel.fromMap(row);
-
-    final names = await _membershipService.fetchUserNames([currentUserId]);
-    await _membershipService.sendSystemEvent(
-      groupId: group.id,
-      type: 'member_joined_via_invite',
-      actorId: currentUserId,
-      actorName: names[currentUserId] ?? 'Someone',
-    );
-
-    return group;
+    return GroupModel.fromMap(row);
   }
 }

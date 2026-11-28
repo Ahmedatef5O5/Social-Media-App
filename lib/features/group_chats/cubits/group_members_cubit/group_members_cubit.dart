@@ -29,6 +29,7 @@ class GroupMembersCubit extends Cubit<GroupMembersState> {
         pageSize: _pageSize,
       );
 
+      if (isClosed) return;
       emit(
         GroupMembersLoaded(
           members: result.members,
@@ -38,7 +39,9 @@ class GroupMembersCubit extends Cubit<GroupMembersState> {
       );
     } catch (e) {
       debugPrint('[GroupMembersCubit] loadMembers error: $e');
-      emit(GroupMembersError(SupabaseErrorMapper.toUserMessage(e)));
+      if (!isClosed) {
+        emit(GroupMembersError(SupabaseErrorMapper.toUserMessage(e)));
+      }
     }
   }
 
@@ -180,9 +183,9 @@ class GroupMembersCubit extends Cubit<GroupMembersState> {
     List<String> userIds, {
     required String currentUserId,
   }) async {
-    if (!hasAdminPrivileges(currentUserId)) {
-      throw Exception('Only group admins can add members');
-    }
+    // The loaded roster is paginated. The RPC authorizes the authenticated
+    // admin even when their own row is outside the visible page.
+    if (currentUserId.isEmpty) throw StateError('Missing current user');
     if (userIds.isEmpty) {
       return const GroupAddMembersResult(added: [], failed: []);
     }

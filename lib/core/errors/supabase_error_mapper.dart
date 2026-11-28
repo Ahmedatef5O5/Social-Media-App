@@ -43,6 +43,13 @@ class SupabaseErrorMapper {
     final code = e.code ?? '';
     final msg = e.message.toLowerCase();
 
+    if (code == 'P0002' && msg.contains('invite')) {
+      return 'This invite link is no longer valid.';
+    }
+    if (code == 'P0001' && msg.contains('too many attempts')) {
+      return 'Too many attempts. Try again in a minute.';
+    }
+
     // Server Down
     if (code == '503' || code == '500' || msg.contains('service unavailable')) {
       return 'Our servers are currently on a break. We will be back shortly.';
