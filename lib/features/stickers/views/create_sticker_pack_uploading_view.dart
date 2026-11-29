@@ -20,7 +20,7 @@ class CreateStickerPackUploadingView extends StatelessWidget {
     final uploadedMb = state.uploadedBytes / (1024 * 1024);
     final totalMb = state.totalBytes / (1024 * 1024);
     final label =
-        '${uploadedMb.toStringAsFixed(1)}/${totalMb.toStringAsFixed(1)} MB  •  ${state.doneCount}/${state.images.length}';
+        '${uploadedMb.toStringAsFixed(1)}/${totalMb.toStringAsFixed(1)} MB  •  ${state.doneCount}/${state.media.length}';
 
     return Column(
       children: [
@@ -46,7 +46,7 @@ class CreateStickerPackUploadingView extends StatelessWidget {
               ),
               const Gap(10),
               StickerGridItem(
-                images: state.images,
+                media: state.media,
                 completedFlags: state.completedFlags,
               ),
               const Gap(24),

@@ -1,10 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import '../../../core/widgets/app_file_image.dart';
+import '../models/sticker_media_draft.dart';
 
 class StickerGridItem extends StatelessWidget {
-  final List<XFile> images;
+  final List<StickerMediaDraft> media;
   final List<bool>? completedFlags;
   final VoidCallback? onAddTap;
   final void Function(int index, String path)? onImageTap;
@@ -12,7 +12,7 @@ class StickerGridItem extends StatelessWidget {
 
   const StickerGridItem({
     super.key,
-    required this.images,
+    required this.media,
     this.completedFlags,
     this.onAddTap,
     this.onImageTap,
@@ -23,7 +23,7 @@ class StickerGridItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isUploading = completedFlags != null;
-    final itemCount = images.length + (isUploading ? 0 : 1);
+    final itemCount = media.length + (isUploading ? 0 : 1);
 
     return GridView.builder(
       shrinkWrap: true,
@@ -35,7 +35,7 @@ class StickerGridItem extends StatelessWidget {
         crossAxisSpacing: 10,
       ),
       itemBuilder: (context, index) {
-        if (!isUploading && index == images.length) {
+        if (!isUploading && index == media.length) {
           return InkWell(
             borderRadius: BorderRadius.circular(12),
             onTap: onAddTap,
@@ -51,7 +51,7 @@ class StickerGridItem extends StatelessWidget {
           );
         }
 
-        final image = images[index];
+        final draft = media[index];
         final isDone = isUploading && completedFlags![index];
 
         return Stack(
@@ -64,10 +64,13 @@ class StickerGridItem extends StatelessWidget {
                   child: InkWell(
                     onTap:
                         onImageTap != null
-                            ? () => onImageTap!(index, image.path)
+                            ? () => onImageTap!(
+                              index,
+                              draft.posterPath ?? draft.file.path,
+                            )
                             : null,
                     child: AppFileImage(
-                      file: File(image.path),
+                      file: File(draft.posterPath ?? draft.file.path),
                       fit: BoxFit.cover,
                     ),
                   ),
@@ -84,6 +87,12 @@ class StickerGridItem extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
+              ),
+            if (draft.isVideo)
+              const Positioned(
+                left: 4,
+                bottom: 4,
+                child: Icon(Icons.videocam, color: Colors.white, size: 18),
               ),
             if (isUploading)
               Center(

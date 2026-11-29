@@ -19,30 +19,30 @@ class StickerThumbnail extends StatelessWidget {
     final previewUrl = StickerUrlUtils.staticPreviewUrl(
       sticker.imageUrl,
       isAnimated: sticker.isAnimated,
+      thumbnailUrl: sticker.thumbnailUrl,
     );
-
     return Stack(
+      fit: StackFit.expand,
       children: [
-        Positioned.fill(
-          child: CachedCloudinaryImage(
+        if (previewUrl == null)
+          const ColoredBox(
+            color: Color(0xFFE9EDF1),
+            child: Icon(Icons.videocam_outlined),
+          )
+        else
+          CachedCloudinaryImage(
             secureUrl: previewUrl,
             fit: fit,
             placeholder: (context) => const CustomLoadingIndicator(),
           ),
-        ),
-        // if (sticker.isAnimated)
-        //   Positioned(
-        //     top: 2,
-        //     right: 2,
-        //     child: Container(
-        //       padding: const EdgeInsets.all(2),
-        //       decoration: BoxDecoration(
-        //         color: Colors.black.withValues(alpha: 0.55),
-        //         shape: BoxShape.circle,
-        //       ),
-        //       child: const Icon(Icons.bolt, size: 11, color: Colors.white),
-        //     ),
-        //   ),
+        if (sticker.mediaType == 'video')
+          const Align(
+            alignment: Alignment.bottomRight,
+            child: Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.play_circle, color: Colors.white),
+            ),
+          ),
       ],
     );
   }

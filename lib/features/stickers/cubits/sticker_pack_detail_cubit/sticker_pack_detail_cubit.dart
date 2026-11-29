@@ -5,6 +5,7 @@ import '../../../../core/cache/repository/media_cache_repository.dart';
 import '../../../../core/errors/supabase_error_mapper.dart';
 import '../../../../core/helpers/safe_emit_mixin.dart';
 import '../../repository/stickers_repository.dart';
+import '../../utils/sticker_url_utils.dart';
 import 'sticker_pack_detail_state.dart';
 
 class StickerPackDetailCubit extends Cubit<StickerPackDetailState>
@@ -48,6 +49,14 @@ class StickerPackDetailCubit extends Cubit<StickerPackDetailState>
       await _repository.removeDownloadedPack(packId);
       for (final s in current.stickers) {
         unawaited(_mediaCache.invalidate(s.imageUrl));
+        if (s.mediaType == 'video') {
+          final poster = StickerUrlUtils.staticPreviewUrl(
+            s.imageUrl,
+            isAnimated: false,
+            thumbnailUrl: s.thumbnailUrl,
+          );
+          if (poster != null) unawaited(_mediaCache.invalidate(poster));
+        }
       }
       emit(current.copyWith(isDownloaded: false));
       return;
@@ -56,27 +65,31 @@ class StickerPackDetailCubit extends Cubit<StickerPackDetailState>
   }
 
   Future<void> _download(StickerPackDetailLoaded current) async {
-    final totalWeight = current.stickers.fold<int>(
-      0,
-      (sum, s) => sum + s.sizeBytes,
-    );
+    final urls = <String>[];
+    for (final s in current.stickers) {
+      urls.add(s.imageUrl);
+      if (s.mediaType == 'video') {
+        final poster = StickerUrlUtils.staticPreviewUrl(
+          s.imageUrl,
+          isAnimated: false,
+          thumbnailUrl: s.thumbnailUrl,
+        );
+        if (poster == null) throw StateError('Video sticker poster is missing');
+        urls.add(poster);
+      }
+    }
     final fileProgress = <String, double>{};
     _cancelToken = CancelToken();
 
     void report() {
       final overall =
-          totalWeight > 0
-              ? current.stickers.fold<double>(
-                0,
-                (sum, s) =>
-                    sum +
-                    (s.sizeBytes / totalWeight) *
-                        (fileProgress[s.imageUrl] ?? 0),
-              )
-              : (fileProgress.values.isEmpty
-                  ? 0.0
-                  : fileProgress.values.fold<double>(0, (a, b) => a + b) /
-                      current.stickers.length);
+          urls.isEmpty
+              ? 0.0
+              : urls.fold<double>(
+                    0,
+                    (sum, url) => sum + (fileProgress[url] ?? 0),
+                  ) /
+                  urls.length;
       final latest = state;
       if (latest is StickerPackDetailLoaded) {
         emit(latest.copyWith(downloadProgress: overall));
@@ -85,19 +98,20 @@ class StickerPackDetailCubit extends Cubit<StickerPackDetailState>
 
     try {
       const concurrency = 5;
-      for (var i = 0; i < current.stickers.length; i += concurrency) {
-        final batch = current.stickers.skip(i).take(concurrency);
+      for (var i = 0; i < urls.length; i += concurrency) {
+        final batch = urls.skip(i).take(concurrency);
         await Future.wait(
-          batch.map((sticker) async {
-            await _mediaCache.resolveLocalPath(
-              sticker.imageUrl,
+          batch.map((url) async {
+            final path = await _mediaCache.resolveLocalPath(
+              url,
               cancelToken: _cancelToken,
               onProgress: (p) {
-                fileProgress[sticker.imageUrl] = p;
+                fileProgress[url] = p;
                 report();
               },
             );
-            fileProgress[sticker.imageUrl] = 1.0;
+            if (path == null) throw StateError('Sticker download failed');
+            fileProgress[url] = 1.0;
             report();
           }),
         );

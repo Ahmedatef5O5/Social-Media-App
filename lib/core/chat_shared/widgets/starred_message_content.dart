@@ -223,7 +223,10 @@ class StarredMessageContent extends StatelessWidget {
           height: 145,
           child:
               entry.imageUrl != null
-                  ? StickerMessageBubble(url: entry.imageUrl!)
+                  ? StickerMessageBubble(
+                    url: entry.imageUrl!,
+                    instanceId: 'starred-${entry.id}',
+                  )
                   : const SizedBox.shrink(),
         ),
       );

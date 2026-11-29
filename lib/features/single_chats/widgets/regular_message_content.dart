@@ -142,6 +142,8 @@ class RegularMessageContent extends StatelessWidget {
             SizedBox(
               width: _kVoiceBubbleContentWidth,
               child: VoiceMessageBubbleWidget(
+                playbackKey: message.clientMessageId ?? message.id,
+                messageId: message.id,
                 voiceUrl: message.voiceUrl!,
                 isMe: isMe,
                 timestamp: message.createdAt,
@@ -267,7 +269,10 @@ class RegularMessageContent extends StatelessWidget {
                     height: 150,
                     child:
                         message.imageUrl != null
-                            ? StickerMessageBubble(url: message.imageUrl!)
+                            ? StickerMessageBubble(
+                              url: message.imageUrl!,
+                              instanceId: 'single-${message.id}',
+                            )
                             : const SizedBox.shrink(),
                   ),
                 ),

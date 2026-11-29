@@ -199,7 +199,10 @@ class GroupRegularMessageContent extends StatelessWidget {
                       height: 150,
                       child:
                           message.imageUrl != null
-                              ? StickerMessageBubble(url: message.imageUrl!)
+                              ? StickerMessageBubble(
+                                url: message.imageUrl!,
+                                instanceId: 'group-${message.id}',
+                              )
                               : const SizedBox.shrink(),
                     ),
                   ),
@@ -215,6 +218,8 @@ class GroupRegularMessageContent extends StatelessWidget {
               SizedBox(
                 width: _kVoiceBubbleContentWidth,
                 child: GroupVoiceMessageBubbleWidget(
+                  playbackKey: message.clientMessageId ?? message.id,
+                  messageId: message.id,
                   voiceUrl: message.voiceUrl ?? '',
                   isMe: isMe,
                   timestamp: message.createdAt,

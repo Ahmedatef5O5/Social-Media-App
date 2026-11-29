@@ -47,13 +47,15 @@ class _AppImageEditorViewState extends State<AppImageEditorView> {
       builder: (_) => const StickerSendPickerSheet(),
     );
     if (sticker == null || !mounted) return;
-    _addImageLayer(
-      StickerUrlUtils.staticPreviewUrl(
-        sticker.imageUrl,
-        isAnimated: sticker.isAnimated,
-      ),
-      width: 140,
+
+    final previewUrl = StickerUrlUtils.staticPreviewUrl(
+      sticker.imageUrl,
+      isAnimated: sticker.isAnimated,
+      thumbnailUrl: sticker.thumbnailUrl,
     );
+    if (previewUrl == null) return;
+
+    _addImageLayer(previewUrl, width: 140);
   }
 
   Future<void> _pickGif() async {

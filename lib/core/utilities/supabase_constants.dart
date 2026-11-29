@@ -370,6 +370,10 @@ abstract class StickerColumns {
   static const String sortOrder = 'sort_order';
   static const String createdAt = 'created_at';
   static const String sizeBytes = 'size_bytes';
+  static const String mediaType = 'media_type';
+  static const String durationMs = 'duration_ms';
+  static const String thumbnailUrl = 'thumbnail_url';
+  static const String hasAudio = 'has_audio';
 
   // ── Animation metadata (added for animated sticker support) ──
   static const String isAnimated = 'is_animated';

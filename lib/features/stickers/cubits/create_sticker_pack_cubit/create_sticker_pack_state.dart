@@ -1,5 +1,5 @@
-import 'package:image_picker/image_picker.dart';
 import 'package:social_media_app/features/social_graph/models/friend_list_item_model.dart';
+import '../../models/sticker_media_draft.dart';
 import '../../models/sticker_pack_model.dart';
 import '../../models/sticker_pack_privacy.dart';
 
@@ -10,7 +10,7 @@ class CreateStickerPackLoading extends CreateStickerPackState {}
 class CreateStickerPackUploading extends CreateStickerPackState {
   final String title;
   final StickerPackPrivacy privacy;
-  final List<XFile> images;
+  final List<StickerMediaDraft> media;
   final List<bool> completedFlags;
   final int uploadedBytes;
   final int totalBytes;
@@ -18,7 +18,7 @@ class CreateStickerPackUploading extends CreateStickerPackState {
   CreateStickerPackUploading({
     required this.title,
     required this.privacy,
-    required this.images,
+    required this.media,
     required this.completedFlags,
     required this.uploadedBytes,
     required this.totalBytes,
@@ -35,7 +35,7 @@ class CreateStickerPackUploading extends CreateStickerPackState {
     return CreateStickerPackUploading(
       title: title,
       privacy: privacy,
-      images: images,
+      media: media,
       completedFlags: completedFlags ?? this.completedFlags,
       uploadedBytes: uploadedBytes ?? this.uploadedBytes,
       totalBytes: totalBytes,
@@ -71,7 +71,7 @@ class CreateStickerPackForm extends CreateStickerPackState {
   static const int maxTotalSizeBytes = 25 * 1024 * 1024; // 25 MB
 
   final String title;
-  final List<XFile> images;
+  final List<StickerMediaDraft> media;
   final int totalSizeBytes;
   final StickerPackPrivacy privacy;
   final List<FriendListItemModel> allFriends;
@@ -80,7 +80,7 @@ class CreateStickerPackForm extends CreateStickerPackState {
 
   CreateStickerPackForm({
     this.title = '',
-    this.images = const [],
+    this.media = const [],
     this.totalSizeBytes = 0,
     this.privacy = StickerPackPrivacy.public,
     this.allFriends = const [],
@@ -90,15 +90,15 @@ class CreateStickerPackForm extends CreateStickerPackState {
 
   bool get canSubmit =>
       title.trim().isNotEmpty &&
-      images.isNotEmpty &&
-      images.length <= maxStickers &&
+      media.isNotEmpty &&
+      media.length <= maxStickers &&
       totalSizeBytes <= maxTotalSizeBytes &&
       (privacy != StickerPackPrivacy.friends || selectedFriendIds.isNotEmpty) &&
       !isSubmitting;
 
   CreateStickerPackForm copyWith({
     String? title,
-    List<XFile>? images,
+    List<StickerMediaDraft>? media,
     int? totalSizeBytes,
     StickerPackPrivacy? privacy,
     List<FriendListItemModel>? allFriends,
@@ -107,7 +107,7 @@ class CreateStickerPackForm extends CreateStickerPackState {
   }) {
     return CreateStickerPackForm(
       title: title ?? this.title,
-      images: images ?? this.images,
+      media: media ?? this.media,
       totalSizeBytes: totalSizeBytes ?? this.totalSizeBytes,
       privacy: privacy ?? this.privacy,
       allFriends: allFriends ?? this.allFriends,

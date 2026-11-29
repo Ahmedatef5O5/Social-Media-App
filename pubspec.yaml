@@ -97,6 +97,7 @@ dev_dependencies:
   integration_test:
     sdk: flutter
   mocktail: ^1.0.4
+  video_player_platform_interface: ^6.9.0
 
 dependency_overrides:
 

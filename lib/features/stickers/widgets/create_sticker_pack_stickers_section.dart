@@ -36,7 +36,7 @@ class CreateStickerPackStickersSection extends StatelessWidget {
             ),
             Text(
               context.l10n.t25Mb(
-                state.images.length,
+                state.media.length,
                 CreateStickerPackForm.maxStickers,
                 sizeMb,
               ),
@@ -49,8 +49,35 @@ class CreateStickerPackStickersSection extends StatelessWidget {
         ),
         const Gap(12),
         StickerGridItem(
-          images: state.images,
-          onAddTap: cubit.pickImages,
+          media: state.media,
+          onAddTap:
+              () => showModalBottomSheet<void>(
+                context: context,
+                builder:
+                    (sheetContext) => SafeArea(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.photo_library_outlined),
+                            title: Text(context.l10n.addStickerImages),
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              cubit.pickImages();
+                            },
+                          ),
+                          ListTile(
+                            leading: const Icon(Icons.video_library_outlined),
+                            title: Text(context.l10n.addStickerVideo),
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              cubit.pickVideo();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+              ),
           onRemove: cubit.removeImage,
           onImageTap: (index, path) {
             Navigator.push(

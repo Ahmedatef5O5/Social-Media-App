@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../cache/utils/cloudinary_url_extensions.dart';
 import '../../widgets/blurred_media_placeholders.dart';
 import '../../widgets/cached_cloudinary_image.dart';
+import '../../../features/stickers/utils/sticker_url_utils.dart';
 
 class ReplyPreviewThumbnail extends StatelessWidget {
   final String messageType;
@@ -32,6 +33,8 @@ class ReplyPreviewThumbnail extends StatelessWidget {
     final displayUrl =
         isVideo
             ? (mediaUrl!.cloudinaryVideoThumbnailUrl ?? mediaUrl!)
+            : isSticker
+            ? StickerUrlUtils.staticPreviewUrl(mediaUrl!, isAnimated: true)
             : mediaUrl!;
 
     if (isSticker) {
@@ -42,12 +45,15 @@ class ReplyPreviewThumbnail extends StatelessWidget {
           height: size,
           color: Theme.of(context).primaryColor.withValues(alpha: 0.06),
           padding: const EdgeInsets.all(4),
-          child: CachedCloudinaryImage(
-            secureUrl: displayUrl,
-            fit: BoxFit.contain,
-            placeholder: (_) => const SizedBox.shrink(),
-            errorWidget: (_, __) => const SizedBox.shrink(),
-          ),
+          child:
+              displayUrl == null
+                  ? const Icon(Icons.videocam_outlined)
+                  : CachedCloudinaryImage(
+                    secureUrl: displayUrl,
+                    fit: BoxFit.contain,
+                    placeholder: (_) => const SizedBox.shrink(),
+                    errorWidget: (_, __) => const SizedBox.shrink(),
+                  ),
         ),
       );
     }
@@ -61,7 +67,7 @@ class ReplyPreviewThumbnail extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             CachedCloudinaryImage(
-              secureUrl: displayUrl,
+              secureUrl: displayUrl!,
               width: size,
               height: size,
               fit: BoxFit.cover,

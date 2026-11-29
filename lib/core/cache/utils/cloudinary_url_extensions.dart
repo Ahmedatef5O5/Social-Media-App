@@ -58,6 +58,10 @@ extension CloudinaryUrlX on String {
     final resourceType = _resourceTypeSegment;
     final ext = fileExtension;
 
+    // Legacy video-origin stickers can be delivered as animated WebP.
+    if (resourceType == 'video' && _imageExtensions.contains(ext)) {
+      return CachedMediaType.image;
+    }
     if (resourceType == 'image') return CachedMediaType.image;
     if (resourceType == 'raw') return CachedMediaType.raw;
     if (resourceType == 'video') {

@@ -77,6 +77,20 @@ class StickersRepository {
     return StickerPackModel.fromMap(response as Map<String, dynamic>);
   }
 
+  /// Reconciles a lost RPC response using the first uploaded sticker URL.
+  Future<StickerPackModel?> findMyPackByCover(String coverUrl) async {
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) return null;
+    final response =
+        await _client
+            .from(SupabaseConstants.stickerPacks)
+            .select()
+            .eq(StickerPackColumns.ownerId, userId)
+            .eq(StickerPackColumns.coverUrl, coverUrl)
+            .maybeSingle();
+    return response == null ? null : StickerPackModel.fromMap(response);
+  }
+
   Future<List<StickerPackModel>> fetchMyPacks() async {
     final userId = _client.auth.currentUser?.id;
     if (userId == null) return [];
