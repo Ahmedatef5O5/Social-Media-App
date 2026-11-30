@@ -20,9 +20,6 @@ class PresenceService with WidgetsBindingObserver {
   Timer? _heartbeatTimer;
   static const Duration _heartbeatInterval = Duration(seconds: 30);
 
-  static const int _lastSeenEveryNHeartbeats = 10;
-  int _heartbeatCount = 0;
-
   StreamSubscription<AuthState>? _authSub;
 
   Future<void> init() async {
@@ -167,21 +164,15 @@ class PresenceService with WidgetsBindingObserver {
 
     if (heartbeat && !effectiveOnline) return;
 
-    _heartbeatCount = heartbeat ? _heartbeatCount + 1 : 0;
-    final bool touchLastSeen =
-        !heartbeat || _heartbeatCount % _lastSeenEveryNHeartbeats == 0;
-
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final now = DateTime.now().toUtc().toIso8601String();
         await SupabaseProvider.client
             .from(SupabaseConstants.userPresence)
             .upsert(
               {
                 PresenceColumns.userId: uid,
                 PresenceColumns.isOnline: effectiveOnline,
-                if (touchLastSeen) PresenceColumns.lastSeen: now,
-                PresenceColumns.updatedAt: now,
+                // The database trigger stamps both timestamps using server time.
               },
               onConflict: PresenceColumns.userId,
               defaultToNull: false,
@@ -196,16 +187,6 @@ class PresenceService with WidgetsBindingObserver {
         return;
       }
     }
-  }
-
-  static bool isConsideredOnline({
-    required bool isOnline,
-    required DateTime? updatedAt,
-  }) {
-    if (!isOnline) return false;
-    if (updatedAt == null) return false;
-    final diff = DateTime.now().toUtc().difference(updatedAt.toUtc());
-    return diff.inSeconds <= 90;
   }
 
   Future<void> forceSyncNow() async {

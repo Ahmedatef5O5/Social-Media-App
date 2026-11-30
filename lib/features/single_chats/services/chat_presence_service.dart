@@ -2,12 +2,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/presence/models/chat_action_type.dart';
-import '../../../core/presence/services/presence_service.dart';
+import '../../../core/presence/models/presence_info.dart';
+import '../../../core/presence/services/presence_snapshot_service.dart';
 import '../../../core/supabase/supabase_provider.dart';
 import '../../../core/utilities/supabase_constants.dart';
 import '../models/presence_snapshot.dart';
 
 class ChatPresenceService {
+  static int _presenceEpoch = 0;
   final _supabase = SupabaseProvider.client;
 
   Future<DateTime?> getUserLastSeen(String userId) async {
@@ -43,72 +45,71 @@ class ChatPresenceService {
 
   Stream<PresenceSnapshot> getPresenceStream(String userId) {
     final controller = StreamController<PresenceSnapshot>();
+    PresenceInfo? latest;
+    bool fetching = false;
+    PresenceSnapshot? lastEmitted;
+
+    void emitCurrent() {
+      if (controller.isClosed || latest == null) return;
+      final value = PresenceSnapshot(
+        isOnline: latest!.isEffectivelyOnline,
+        lastSeen: latest!.lastSeen,
+      );
+      if (lastEmitted?.isOnline == value.isOnline &&
+          lastEmitted?.lastSeen == value.lastSeen) {
+        return;
+      }
+      lastEmitted = value;
+      controller.add(value);
+    }
 
     Future<void> fetchAndEmit() async {
+      if (fetching || controller.isClosed) return;
+      fetching = true;
       try {
-        final rows = await _supabase
-            .from(SupabaseConstants.userPresence)
-            .select('is_online, last_seen, updated_at')
-            .eq('user_id', userId)
-            .limit(1);
-
+        final rows = await PresenceSnapshotService(_supabase).fetch([userId]);
         if (controller.isClosed) return;
-
-        // ignore: unnecessary_null_comparison
-        if (rows == null || (rows as List).isEmpty) {
-          controller.add(
-            const PresenceSnapshot(isOnline: false, lastSeen: null),
-          );
-          return;
-        }
-
-        // ignore: unnecessary_cast
-        final row = rows.first as Map<String, dynamic>;
-
-        final updatedAtRaw = row[PresenceColumns.updatedAt];
-        final updatedAt =
-            updatedAtRaw != null
-                ? DateTime.parse(updatedAtRaw.toString())
-                : null;
-        final isOnline = PresenceService.isConsideredOnline(
-          isOnline: row[PresenceColumns.isOnline] as bool? ?? false,
-          updatedAt: updatedAt,
-        );
-
-        final lastSeenRaw = row['last_seen'];
-        final lastSeen =
-            lastSeenRaw != null ? DateTime.parse(lastSeenRaw.toString()) : null;
-
-        controller.add(
-          PresenceSnapshot(isOnline: isOnline, lastSeen: lastSeen),
-        );
+        if (rows.isNotEmpty) latest = rows.first;
+        emitCurrent();
       } catch (e) {
         debugPrint('getPresenceStream fetchAndEmit error: $e');
+      } finally {
+        fetching = false;
       }
     }
 
     fetchAndEmit();
 
-    final channelName = 'presence_$userId';
-    _supabase.removeChannel(_supabase.channel(channelName));
+    final channelName = 'presence_${userId}_${++_presenceEpoch}';
+    final poll = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => fetchAndEmit(),
+    );
+    final expiry = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => emitCurrent(),
+    );
 
-    final channel =
-        _supabase
-            .channel(channelName)
-            .onPostgresChanges(
-              event: PostgresChangeEvent.all,
-              schema: 'public',
-              table: SupabaseConstants.userPresence,
-              filter: PostgresChangeFilter(
-                type: PostgresChangeFilterType.eq,
-                column: 'user_id',
-                value: userId,
-              ),
-              callback: (_) => fetchAndEmit(),
-            )
-            .subscribe();
+    final channel = _supabase
+        .channel(channelName)
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: SupabaseConstants.userPresence,
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: userId,
+          ),
+          callback: (_) => fetchAndEmit(),
+        )
+        .subscribe((status, [error]) {
+          if (status == RealtimeSubscribeStatus.subscribed) fetchAndEmit();
+        });
 
     controller.onCancel = () {
+      poll.cancel();
+      expiry.cancel();
       _supabase.removeChannel(channel);
       controller.close();
     };

@@ -58,8 +58,9 @@ class PresenceStatusText extends StatelessWidget {
       (cubit) => cubit.of(userId),
     );
 
-    final isOnline = presenceInfo?.isEffectivelyOnline ?? fallbackIsOnline;
-    final lastSeen = presenceInfo?.lastSeen ?? fallbackLastSeen;
+    // Cached chat previews are not authoritative and can outlive privacy changes.
+    final isOnline = presenceInfo?.isEffectivelyOnline ?? false;
+    final lastSeen = presenceInfo?.lastSeen;
 
     if (isOnline) {
       return Text(
@@ -69,13 +70,11 @@ class PresenceStatusText extends StatelessWidget {
     }
 
     if (lastSeen != null) {
-      final lastSeenStr = FormattedDate.getLastSeen(lastSeen);
-      if (lastSeenStr == 'Online' || lastSeenStr == 'just now') {
-        return Text(
-          context.l10n.online,
-          style: onlineStyle ?? defaultOnlineStyle,
-        );
-      }
+      final lastSeenStr = FormattedDate.getLastSeen(
+        lastSeen,
+        referenceNow: presenceInfo!.estimatedServerNow,
+        allowOnlineLabel: false,
+      );
       return Text(
         context.l10n.lastSeen(lastSeenStr),
         style: offlineStyle ?? defaultOfflineStyle,

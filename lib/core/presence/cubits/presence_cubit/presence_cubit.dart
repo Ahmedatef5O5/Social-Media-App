@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../bootstrap/app_bootstrap.dart';
@@ -11,12 +12,15 @@ import '../../../observability/realtime_diagnostics.dart';
 import '../../../supabase/supabase_provider.dart';
 import '../../../utilities/supabase_constants.dart';
 import '../../models/presence_info.dart';
+import '../../services/presence_snapshot_service.dart';
 
 class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
-    with SafeEmitMixin<Map<String, PresenceInfo>> {
-  PresenceCubit({SupabaseClient? client})
+    with WidgetsBindingObserver, SafeEmitMixin<Map<String, PresenceInfo>> {
+  PresenceCubit({SupabaseClient? client, PresenceSnapshotService? snapshots})
     : _injectedClient = client,
+      _injectedSnapshots = snapshots,
       super(const {}) {
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_init());
   }
 
@@ -27,11 +31,11 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
 
   static const Duration _reconcileDebounce = Duration(milliseconds: 1200);
   static const Duration _reconcileMaxWait = Duration(seconds: 3);
-  static const Duration _flushInterval = Duration(milliseconds: 200);
   static const Duration _retryDelay = Duration(seconds: 5);
   static const String _channelPrefix = 'presence_scope_';
 
   final SupabaseClient? _injectedClient;
+  final PresenceSnapshotService? _injectedSnapshots;
   SupabaseClient get _supabase => _injectedClient ?? SupabaseProvider.client;
 
   final Map<String, int> _interest = <String, int>{};
@@ -40,12 +44,20 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
 
   final List<RealtimeChannel> _channels = <RealtimeChannel>[];
   final Map<String, PresenceInfo> _pending = <String, PresenceInfo>{};
-  final Set<String> _pendingRemovals = <String>{};
 
   StreamSubscription<AuthState>? _authSub;
   Timer? _reconcileTimer;
-  Timer? _flushTimer;
   Timer? _retryTimer;
+  Timer? _snapshotTimer;
+  Timer? _leaseTimer;
+  Timer? _snapshotDebounce;
+  final Map<String, bool> _renderedOnline = {};
+  bool _resyncing = false;
+  bool _resyncAgain = false;
+  bool _channelsNeedRebuild = false;
+  final Set<String> _snapshotIds = {};
+  bool _foreground = true;
+  int _leaseTicks = 0;
   DateTime? _firstPendingAt;
 
   bool _ready = false;
@@ -102,12 +114,13 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
 
   Future<void> _init() async {
     try {
-      await waitForCoreServicesReady();
+      if (_injectedClient == null) await waitForCoreServicesReady();
       if (isClosed) return;
 
-      _sessionUserId = SupabaseProvider.idOrNull;
-      _authSub = SupabaseProvider.authChanges.listen(_onAuth);
+      _sessionUserId = _supabase.auth.currentUser?.id;
+      _authSub = _supabase.auth.onAuthStateChange.listen(_onAuth);
       _ready = true;
+      _startTimers();
 
       if (_interest.isNotEmpty) _scheduleReconcile();
     } catch (e, st) {
@@ -138,9 +151,73 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
         }
       case AuthChangeEvent.tokenRefreshed:
         if (_channels.isEmpty && _interest.isNotEmpty) _scheduleReconcile();
+        _queueSnapshot();
       default:
         break;
     }
+  }
+
+  void _startTimers() {
+    _snapshotTimer?.cancel();
+    _leaseTimer?.cancel();
+    _snapshotTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _queueSnapshot();
+    });
+    _leaseTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (isClosed || state.isEmpty) return;
+      final refreshText = ++_leaseTicks % 30 == 0;
+      var changed = false;
+      final next = Map<String, PresenceInfo>.of(state);
+      for (final entry in state.entries) {
+        final online = entry.value.isEffectivelyOnline;
+        if (refreshText || _renderedOnline[entry.key] != online) {
+          next[entry.key] = entry.value.tick();
+          _renderedOnline[entry.key] = online;
+          changed = true;
+        }
+      }
+      if (changed) emit(next);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (isClosed) return;
+    if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+      // A suspended monotonic timer is platform-dependent: discard old leases.
+      _generation++;
+      _pending.clear();
+      _snapshotIds.clear();
+      _renderedOnline.clear();
+      _liveIds = {};
+      emit(const {});
+      _startTimers();
+      _scheduleReconcile();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _foreground = false;
+      _generation++;
+      _snapshotTimer?.cancel();
+      _leaseTimer?.cancel();
+      _snapshotDebounce?.cancel();
+      _snapshotDebounce = null;
+      _pending.clear();
+      _snapshotIds.clear();
+    }
+  }
+
+  void _queueSnapshot([Iterable<String>? ids]) {
+    if (isClosed || !_foreground || !_isAuthenticated) return;
+    final live = _interest.keys.take(maxLiveIds).toSet();
+    _snapshotIds.addAll((ids ?? live).where(live.contains));
+    if (_snapshotIds.isEmpty) return;
+    // Fixed batching window: frequent heartbeats cannot postpone the fetch.
+    _snapshotDebounce ??= Timer(const Duration(milliseconds: 300), () {
+      _snapshotDebounce = null;
+      unawaited(_resyncSnapshot(_generation));
+    });
   }
 
   /// Drops everything that belongs to the previous account. Widget interest is
@@ -150,11 +227,10 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
     _sessionUserId = null;
     _reconcileTimer?.cancel();
     _retryTimer?.cancel();
-    _flushTimer?.cancel();
-    _flushTimer = null;
     _firstPendingAt = null;
     _pending.clear();
-    _pendingRemovals.clear();
+    _renderedOnline.clear();
+    _snapshotIds.clear();
     _liveIds = <String>{};
     unawaited(_teardownChannels());
     if (state.isNotEmpty) emit(const {});
@@ -166,7 +242,7 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
 
   bool get _isAuthenticated {
     try {
-      return SupabaseProvider.isAuthenticated;
+      return _supabase.auth.currentUser != null;
     } catch (_) {
       return false;
     }
@@ -194,7 +270,7 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
   }
 
   Future<void> _reconcile() async {
-    if (isClosed || !_ready || !_isAuthenticated) return;
+    if (isClosed || !_ready || !_foreground || !_isAuthenticated) return;
     if (_reconciling) {
       _reconcileAgain = true;
       return;
@@ -227,7 +303,8 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
     _reportOverflowIfNeeded();
 
     final desiredSet = desired.toSet();
-    final needsChannels = desired.isNotEmpty && _channels.isEmpty;
+    final needsChannels =
+        desired.isNotEmpty && (_channels.isEmpty || _channelsNeedRebuild);
     if (!needsChannels && setEquals(desiredSet, _liveIds)) return;
 
     if (desired.isEmpty) {
@@ -237,11 +314,11 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
       return;
     }
 
+    _channelsNeedRebuild = false;
     await _rebuildChannels(desired, generation);
     if (isClosed || generation != _generation) return;
 
-    final added = desired.where((id) => !_liveIds.contains(id)).toList();
-    final failed = await _fetchSnapshot(added, generation);
+    final failed = await _fetchSnapshot(desired, generation);
     if (isClosed || generation != _generation) return;
 
     _liveIds = desiredSet.difference(failed);
@@ -263,6 +340,8 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
   }
 
   void _pruneState(Set<String> keep) {
+    _renderedOnline.removeWhere((id, _) => !keep.contains(id));
+    _snapshotIds.removeWhere((id) => !keep.contains(id));
     if (state.keys.every(keep.contains)) return;
     emit({
       for (final entry in state.entries)
@@ -280,15 +359,13 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
     for (var i = 0; i < ids.length; i += maxIdsPerChannel) {
       final chunk = ids.sublist(i, math.min(i + maxIdsPerChannel, ids.length));
       try {
-        final rows = await _supabase
-            .from(SupabaseConstants.userPresence)
-            .select(
-              '${PresenceColumns.userId}, ${PresenceColumns.isOnline}, '
-              '${PresenceColumns.lastSeen}, ${PresenceColumns.updatedAt}',
-            )
-            .inFilter(PresenceColumns.userId, chunk);
+        final rows = await (_injectedSnapshots ??
+                PresenceSnapshotService(_supabase))
+            .fetch(chunk);
         if (isClosed || generation != _generation) return failed;
-        _stageRows(rows as List<dynamic>);
+        for (final info in rows) {
+          if (_interest.containsKey(info.userId)) _stage(info);
+        }
         _flush();
       } catch (e, st) {
         failed.addAll(chunk);
@@ -306,8 +383,22 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
   }
 
   Future<void> _resyncSnapshot(int generation) async {
-    if (isClosed || generation != _generation || _liveIds.isEmpty) return;
-    await _fetchSnapshot(_liveIds.toList(growable: false), generation);
+    if (isClosed || generation != _generation || !_foreground) return;
+    if (_resyncing) {
+      _resyncAgain = true;
+      return;
+    }
+    _resyncing = true;
+    try {
+      do {
+        _resyncAgain = false;
+        final ids = _snapshotIds.where(_interest.containsKey).toList();
+        _snapshotIds.clear();
+        await _fetchSnapshot(ids, _generation);
+      } while (_resyncAgain && !isClosed && _foreground && _isAuthenticated);
+    } finally {
+      _resyncing = false;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -318,10 +409,11 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
     await _teardownChannels();
     if (isClosed || generation != _generation) return;
 
-    final uid = SupabaseProvider.idOrNull;
+    final uid = _supabase.auth.currentUser?.id;
     if (uid == null) return;
 
     _channelEpoch++;
+    final epoch = _channelEpoch;
     for (var i = 0, n = 0; i < ids.length; i += maxIdsPerChannel, n++) {
       final chunk = ids.sublist(i, math.min(i + maxIdsPerChannel, ids.length));
       final channel = _supabase.channel('$_channelPrefix${_channelEpoch}_$n');
@@ -343,16 +435,21 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
             callback: (payload) => _onChange(payload, generation),
           )
           .subscribe((status, [error]) {
+            if (isClosed ||
+                generation != _generation ||
+                epoch != _channelEpoch) {
+              return;
+            }
             switch (status) {
               case RealtimeSubscribeStatus.subscribed:
                 RealtimeDiagnostics.instance.onChannelSubscribed(topic);
-                if (hadError) {
-                  hadError = false;
-                  unawaited(_resyncSnapshot(generation));
-                }
+                hadError = false;
+                _queueSnapshot(chunk);
               case RealtimeSubscribeStatus.channelError:
               case RealtimeSubscribeStatus.timedOut:
                 hadError = true;
+                _channelsNeedRebuild = true;
+                _scheduleRetry();
                 if (status == RealtimeSubscribeStatus.channelError) {
                   RealtimeDiagnostics.instance.onChannelError(
                     topic,
@@ -361,6 +458,10 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
                   );
                 }
               case RealtimeSubscribeStatus.closed:
+                if (!hadError) {
+                  _channelsNeedRebuild = true;
+                  _scheduleRetry();
+                }
                 break;
             }
           });
@@ -370,6 +471,7 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
   }
 
   Future<void> _teardownChannels() async {
+    _channelEpoch++;
     if (_channels.isEmpty) return;
     final old = List<RealtimeChannel>.of(_channels);
     _channels.clear();
@@ -401,72 +503,38 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
     final id = record[PresenceColumns.userId] as String?;
     if (id == null || !_interest.containsKey(id)) return;
 
-    if (isDelete) {
-      _pending.remove(id);
-      _pendingRemovals.add(id);
-    } else {
-      try {
-        _stage(PresenceInfo.fromMap(record));
-        _pendingRemovals.remove(id);
-      } catch (e) {
-        debugPrint('[PresenceCubit] bad presence payload: $e');
-        return;
-      }
-    }
-    _flushTimer ??= Timer(_flushInterval, _flush);
+    // Raw Realtime rows have no server freshness decision. Re-read via RPC.
+    _queueSnapshot([id]);
   }
 
   // ---------------------------------------------------------------------------
   // Coalesced state updates
   // ---------------------------------------------------------------------------
 
-  void _stageRows(List<dynamic> rows) {
-    for (final raw in rows) {
-      try {
-        final info = PresenceInfo.fromMap(
-          Map<String, dynamic>.from(raw as Map),
-        );
-        _stage(info);
-        _pendingRemovals.remove(info.userId);
-      } catch (e) {
-        debugPrint('[PresenceCubit] bad presence row: $e');
-      }
-    }
-  }
-
   void _stage(PresenceInfo incoming) {
     final staged = _pending[incoming.userId];
-    final stagedAt = staged?.updatedAt;
-    final incomingAt = incoming.updatedAt;
-    if (stagedAt != null &&
-        incomingAt != null &&
-        incomingAt.isBefore(stagedAt)) {
+    final stagedAt = staged?.serverNow;
+    final incomingAt = incoming.serverNow;
+    if (stagedAt != null && incomingAt.isBefore(stagedAt)) {
       return;
     }
     _pending[incoming.userId] = incoming;
   }
 
   void _flush() {
-    _flushTimer?.cancel();
-    _flushTimer = null;
-    if (isClosed || (_pending.isEmpty && _pendingRemovals.isEmpty)) return;
+    if (isClosed || _pending.isEmpty) return;
 
     final next = Map<String, PresenceInfo>.of(state);
     for (final info in _pending.values) {
-      final previousAt = next[info.userId]?.updatedAt;
-      final incomingAt = info.updatedAt;
-      if (previousAt != null &&
-          incomingAt != null &&
-          incomingAt.isBefore(previousAt)) {
+      final previousAt = next[info.userId]?.serverNow;
+      final incomingAt = info.serverNow;
+      if (previousAt != null && incomingAt.isBefore(previousAt)) {
         continue;
       }
       next[info.userId] = info;
-    }
-    for (final id in _pendingRemovals) {
-      next.remove(id);
+      _renderedOnline[info.userId] = info.isEffectivelyOnline;
     }
     _pending.clear();
-    _pendingRemovals.clear();
     emit(next);
   }
 
@@ -474,8 +542,11 @@ class PresenceCubit extends Cubit<Map<String, PresenceInfo>>
 
   @override
   Future<void> close() async {
+    WidgetsBinding.instance.removeObserver(this);
+    _snapshotTimer?.cancel();
+    _leaseTimer?.cancel();
+    _snapshotDebounce?.cancel();
     _reconcileTimer?.cancel();
-    _flushTimer?.cancel();
     _retryTimer?.cancel();
     await _authSub?.cancel();
     _generation++;

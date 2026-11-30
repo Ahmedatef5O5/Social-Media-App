@@ -100,19 +100,23 @@ class FormattedDate {
     }
   }
 
-  static String getLastSeen(DateTime lastSeen) {
+  static String getLastSeen(
+    DateTime lastSeen, {
+    DateTime? referenceNow,
+    bool allowOnlineLabel = true,
+  }) {
     final DateTime localDate = lastSeen.isUtc ? lastSeen.toLocal() : lastSeen;
     final locale = AppLocale.normalize(
       SettingsRepository.instance.languageCode,
     );
     final isAr = locale.startsWith('ar');
 
-    final DateTime now = DateTime.now();
+    final DateTime now = (referenceNow ?? DateTime.now()).toLocal();
     final Duration diff = now.difference(localDate);
     final String time = DateFormat.jm(locale).format(localDate);
     final String dateFormatted = DateFormat('d/M/y', locale).format(localDate);
 
-    if (diff.inSeconds < 30) return AppL10n.current.online;
+    if (allowOnlineLabel && diff.inSeconds < 30) return AppL10n.current.online;
     if (diff.inSeconds < 60) return AppL10n.current.justNow;
     if (diff.inMinutes < 60) {
       return isAr ? 'منذ ${diff.inMinutes} دقيقة' : '${diff.inMinutes}m ago';
