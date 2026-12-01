@@ -286,6 +286,7 @@ class FcmService {
     required String actorName,
     String actorImageUrl = '',
     required String postId,
+    required String commentId,
     required String commentText,
     String? postThumbnailUrl,
   }) async {
@@ -299,6 +300,8 @@ class FcmService {
       'actorName': actorName,
       'actorImageUrl': actorImageUrl,
       'postId': postId,
+      'commentId': commentId,
+      'receiverId': receiverId,
       'commentText': commentText,
       if (postThumbnailUrl != null) 'postThumbnailUrl': postThumbnailUrl,
     });
@@ -356,6 +359,7 @@ class FcmService {
     required String context,
     String? postId,
     String? storyId,
+    String? commentId,
   }) async {
     assert(context == 'post' || context == 'story');
     if (receiverId.isEmpty || receiverId == actorId) return;
@@ -368,6 +372,8 @@ class FcmService {
       'actorName': actorName,
       'actorImageUrl': actorImageUrl,
       'context': context,
+      'receiverId': receiverId,
+      if (commentId != null) 'commentId': commentId,
       if (postId != null) 'postId': postId,
       if (storyId != null) 'storyId': storyId,
     });

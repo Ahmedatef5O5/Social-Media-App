@@ -1,3 +1,4 @@
+import '../../chat_shared/controllers/voice_playback_controller.dart';
 import 'dart:typed_data';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
@@ -95,10 +96,17 @@ class SocialNotificationDispatcher {
       avatarBitmap = await _avatarBuilder.defaultBitmap();
     }
 
+    final quiet = VoicePlaybackController.instance.blocksMessageTones;
+    final channel =
+        quiet
+            ? NotificationChannelSetup.quietMessageChannel
+            : NotificationChannelSetup.socialChannel;
     final androidDetails = AndroidNotificationDetails(
-      NotificationChannelSetup.socialChannel.id,
-      NotificationChannelSetup.socialChannel.name,
-      channelDescription: NotificationChannelSetup.socialChannel.description,
+      channel.id,
+      channel.name,
+      channelDescription: channel.description,
+      playSound: !quiet,
+      enableVibration: !quiet,
       importance: Importance.high,
       priority: Priority.high,
       icon: '@drawable/ic_notification',
@@ -114,7 +122,10 @@ class SocialNotificationDispatcher {
       createNotificationId('$type|$referenceId|$actorId'),
       title,
       body,
-      NotificationDetails(android: androidDetails),
+      NotificationDetails(
+        android: androidDetails,
+        iOS: DarwinNotificationDetails(presentSound: !quiet),
+      ),
       payload:
           type == 'message_react'
               ? 'message_react|${data['isGroup']}|${data['groupId']}|${data['groupName']}|${data['actorId']}|${data['actorName']}|${data['actorImageUrl']}'

@@ -35,10 +35,10 @@ class TapActionHandler {
 
   // ── Cold-start navigation queue ────────────────────────────────────────
   //
-  // When the app is launched from a call notification, the tap is delivered
+  // When the app is launched from a notification, the tap is delivered
   // while `SplashView` is still on screen. Anything pushed at that moment sits
   // on top of the splash route and is wiped out by the splash's
-  // `pushNamedAndRemoveUntil(...)`. So call navigation is queued here and
+  // `pushNamedAndRemoveUntil(...)`. Navigation is queued here and
   // flushed by `markAppReadyAndFlush()` once `HomeView` is the root route.
   bool _isAppReadyForNavigation = false;
   Future<void> Function()? _pendingColdStartAction;
@@ -49,10 +49,12 @@ class TapActionHandler {
   NotificationResponse? _coldStartLaunchResponse;
   bool _coldStartLaunchInspected = false;
 
-  // Dedupe: the plugin can report the launch tap through both
+  // Dedupe: the plugin can report a call launch tap through both
   // `onDidReceiveNotificationResponse` and `getNotificationAppLaunchDetails`.
   String? _lastCallTapKey;
   DateTime? _lastCallTapAt;
+  String? _lastMessageTapKey;
+  DateTime? _lastMessageTapAt;
 
   bool get isAppReadyForNavigation => _isAppReadyForNavigation;
 
@@ -62,7 +64,7 @@ class TapActionHandler {
       _coldStartCallLaunchDetected || _pendingColdStartAction != null;
 
   /// Called by `SplashView` right after `HomeView` becomes the root route.
-  /// Runs the queued call navigation ON TOP of it.
+  /// Runs the queued notification navigation on top of it.
   void markAppReadyAndFlush() {
     _isAppReadyForNavigation = true;
     _coldStartCallLaunchDetected = false;
@@ -107,6 +109,7 @@ class TapActionHandler {
         }
       }
     } catch (e) {
+      _coldStartLaunchInspected = false;
       debugPrint('[TapActionHandler] launch details probe failed: $e');
     }
   }
@@ -119,7 +122,7 @@ class TapActionHandler {
     if (_isAppReadyForNavigation) {
       unawaited(
         action().catchError((Object e, StackTrace s) {
-          debugPrint('[TapActionHandler] call action failed: $e\n$s');
+          debugPrint('[TapActionHandler] notification action failed: $e\n$s');
         }),
       );
       return;
@@ -150,9 +153,36 @@ class TapActionHandler {
       } else if (type == 'incoming_group_call') {
         GroupCallDispatcher.instance.handleIncomingGroupCallData(message.data);
       } else {
-        _navigateFromMessage(message.data);
+        _queueMessageTap(message.data);
       }
     });
+  }
+
+  void _queueMessageTap(Map<String, dynamic> data) {
+    final type = data['notificationType'] as String? ?? 'chat';
+    final target =
+        type == 'group_message'
+            ? data['groupId'] as String? ?? ''
+            : type == 'chat'
+            ? data['senderId'] as String? ?? ''
+            : data['messageId'] as String? ??
+                data['groupId'] as String? ??
+                data['actorId'] as String? ??
+                type;
+    final key = '$type|$target|${data['messageId'] ?? ''}';
+    if (target.isEmpty || _isDuplicateMessageTap(key)) return;
+    _runWhenReady(() async => _navigateFromMessage(data));
+  }
+
+  bool _isDuplicateMessageTap(String key) {
+    final now = DateTime.now();
+    final duplicate =
+        _lastMessageTapKey == key &&
+        _lastMessageTapAt != null &&
+        now.difference(_lastMessageTapAt!) < const Duration(seconds: 3);
+    _lastMessageTapKey = key;
+    _lastMessageTapAt = now;
+    return duplicate;
   }
 
   Future<void> handleTerminatedAppLaunch() async {
@@ -163,7 +193,7 @@ class TapActionHandler {
     await detectColdStartLaunch();
     final launchResponse = _coldStartLaunchResponse;
     _coldStartLaunchResponse = null;
-    if (launchResponse != null && _isCallPayload(launchResponse.payload)) {
+    if (launchResponse != null) {
       handleTap(launchResponse);
     }
 
@@ -177,6 +207,10 @@ class TapActionHandler {
       _coldStartCallLaunchDetected = true;
     }
 
+    if (type != 'incoming_call' && type != 'incoming_group_call') {
+      _queueMessageTap(message.data);
+      return;
+    }
     _runWhenReady(() async {
       if (type == 'incoming_call') {
         await CallNotificationDispatcher.instance.handleIncomingCallData(
@@ -193,6 +227,42 @@ class TapActionHandler {
   }
 
   static void handleTap(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload == null) return;
+    if (!_isCallPayload(payload)) {
+      final handler = TapActionHandler.instance;
+      if (payload.startsWith('group|')) {
+        final parts = payload.split('|');
+        if (parts.length < 3) return;
+        handler._queueMessageTap({
+          'notificationType': 'group_message',
+          'groupId': parts[1],
+          'groupName': parts[2],
+          'messageId': parts.length > 3 ? parts[3] : '',
+        });
+        return;
+      }
+      if (!payload.startsWith('social|') &&
+          !payload.startsWith('message_react|')) {
+        final parts = payload.split('|');
+        if (parts.length < 2) return;
+        handler._queueMessageTap({
+          'notificationType': 'chat',
+          'senderId': parts[0],
+          'senderName': parts[1],
+          'senderImageUrl': parts.length > 2 ? parts[2] : '',
+          'messageId': parts.length > 3 ? parts[3] : '',
+        });
+        return;
+      }
+      if (handler._isDuplicateMessageTap(payload)) return;
+      handler._runWhenReady(() async => _handleTapNow(response));
+      return;
+    }
+    _handleTapNow(response);
+  }
+
+  static void _handleTapNow(NotificationResponse response) {
     if (response.payload == null) return;
     final payload = response.payload!;
 

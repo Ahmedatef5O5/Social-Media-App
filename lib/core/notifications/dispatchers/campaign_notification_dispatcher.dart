@@ -1,3 +1,4 @@
+import '../../chat_shared/controllers/voice_playback_controller.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -23,7 +24,11 @@ class CampaignNotificationDispatcher {
     final body = message.notification?.body ?? '';
     if (title.isEmpty && body.isEmpty) return;
 
-    final channel = NotificationChannelSetup.campaignChannel;
+    final quiet = VoicePlaybackController.instance.blocksMessageTones;
+    final channel =
+        quiet
+            ? NotificationChannelSetup.quietMessageChannel
+            : NotificationChannelSetup.campaignChannel;
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
         channel.id,
@@ -31,15 +36,17 @@ class CampaignNotificationDispatcher {
         channelDescription: channel.description,
         importance: Importance.high,
         priority: Priority.high,
+        playSound: !quiet,
+        enableVibration: !quiet,
         icon: '@drawable/ic_notification',
         styleInformation: BigTextStyleInformation(body),
         autoCancel: true,
         color: const Color(0xFF2196F3),
       ),
-      iOS: const DarwinNotificationDetails(
+      iOS: DarwinNotificationDetails(
         presentAlert: true,
         presentBadge: true,
-        presentSound: true,
+        presentSound: !quiet,
       ),
     );
 

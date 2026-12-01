@@ -1,3 +1,4 @@
+import '../../chat_shared/controllers/voice_playback_controller.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -149,10 +150,17 @@ class ChatNotificationDispatcher {
       messages: styleMessages,
     );
 
+    final quiet = VoicePlaybackController.instance.blocksMessageTones;
+    final channel =
+        quiet
+            ? NotificationChannelSetup.quietMessageChannel
+            : NotificationChannelSetup.messageChannel;
     final androidDetails = AndroidNotificationDetails(
-      NotificationChannelSetup.messageChannel.id,
-      NotificationChannelSetup.messageChannel.name,
-      channelDescription: NotificationChannelSetup.messageChannel.description,
+      channel.id,
+      channel.name,
+      playSound: !quiet,
+      enableVibration: !quiet,
+      channelDescription: channel.description,
       importance: Importance.high,
       priority: Priority.high,
       category: AndroidNotificationCategory.message,
@@ -198,7 +206,10 @@ class ChatNotificationDispatcher {
       createNotificationId(conversationId),
       conversationTitle,
       body,
-      NotificationDetails(android: androidDetails),
+      NotificationDetails(
+        android: androidDetails,
+        iOS: DarwinNotificationDetails(presentSound: !quiet),
+      ),
 
       payload:
           isGroup

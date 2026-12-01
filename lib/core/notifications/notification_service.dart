@@ -44,7 +44,8 @@ class NotificationService {
       ForegroundMessageHandler().listen();
       TapActionHandler.instance.listenToNotificationOpenedApp();
       unawaited(TapActionHandler.instance.handleTerminatedAppLaunch());
-      await NotificationPluginBootstrap.requestPermissions();
+      // Startup owns the permission prompt. A second concurrent FCM request
+      // fails with "A request for permissions is already running".
     }
   }
 

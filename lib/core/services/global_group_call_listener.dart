@@ -11,6 +11,8 @@ import '../notifications/dispatchers/group_call_dispatcher.dart';
 import '../notifications/helpers/notification_app_state_helper.dart';
 import '../notifications/notification_navigator_key.dart';
 import '../supabase/supabase_provider.dart';
+import '../observability/observability.dart';
+import '../observability/error_category.dart';
 import 'incoming_call_navigation_guard.dart';
 
 class GlobalGroupCallListener extends StatefulWidget {
@@ -126,72 +128,86 @@ class _GlobalGroupCallListenerState extends State<GlobalGroupCallListener> {
     _incomingCallSub?.cancel();
     _startRingBroadcastListener(userId);
 
-    _incomingCallSub = _signaling.incomingGroupCallsStream(userId).listen((
-      calls,
-    ) async {
-      if (!mounted || calls.isEmpty) return;
+    _incomingCallSub = _signaling
+        .incomingGroupCallsStream(userId)
+        .listen(
+          (calls) async {
+            if (!mounted || calls.isEmpty) return;
 
-      // "Call Notifications" off: an app that is NOT on screen stays silent
-      // (no ringing screen / ringtone). With the app open, the screen opens.
-      if (!isAppInForeground() &&
-          !SettingsRepository.instance.callNotifications) {
-        return;
-      }
+            // "Call Notifications" off: an app that is NOT on screen stays silent
+            // (no ringing screen / ringtone). With the app open, the screen opens.
+            if (!isAppInForeground() &&
+                !SettingsRepository.instance.callNotifications) {
+              return;
+            }
 
-      // The stream is ordered newest-first and may contain calls THIS user
-      // started (or that are already on screen). Looking only at `.first`
-      // let one blocked call hide every other ringing call — and let the
-      // initiator's own call through in some orderings. Pick the first call
-      // the guard does not block.
-      GroupCallModel? activeCall;
-      for (final call in calls) {
-        final blocked =
-            IncomingCallNavigationGuard.shouldBlockIncomingGroupCall(
-              callId: call.callId,
-              initiatorId: call.initiatorId,
-              currentUserId: userId,
+            // The stream is ordered newest-first and may contain calls THIS user
+            // started (or that are already on screen). Looking only at `.first`
+            // let one blocked call hide every other ringing call — and let the
+            // initiator's own call through in some orderings. Pick the first call
+            // the guard does not block.
+            GroupCallModel? activeCall;
+            for (final call in calls) {
+              final blocked =
+                  IncomingCallNavigationGuard.shouldBlockIncomingGroupCall(
+                    callId: call.callId,
+                    initiatorId: call.initiatorId,
+                    currentUserId: userId,
+                  );
+              if (!blocked) {
+                activeCall = call;
+                break;
+              }
+            }
+            if (activeCall == null) return;
+            final incomingCall = activeCall;
+
+            if (!IncomingCallNavigationGuard.claim(incomingCall.callId)) return;
+
+            final isMember = await _signaling.isActiveGroupMember(
+              groupId: incomingCall.groupId,
+              userId: userId,
             );
-        if (!blocked) {
-          activeCall = call;
-          break;
-        }
-      }
-      if (activeCall == null) return;
-      final incomingCall = activeCall;
+            if (!mounted || !isMember) {
+              IncomingCallNavigationGuard.release(incomingCall.callId);
+              return;
+            }
 
-      if (!IncomingCallNavigationGuard.claim(incomingCall.callId)) return;
+            // Re-check after the async gap: this user may have started a call of
+            // their own while membership was being verified.
+            if (IncomingCallNavigationGuard.isOutgoingGroupCallActive) {
+              IncomingCallNavigationGuard.release(incomingCall.callId);
+              return;
+            }
 
-      final isMember = await _signaling.isActiveGroupMember(
-        groupId: incomingCall.groupId,
-        userId: userId,
-      );
-      if (!mounted || !isMember) {
-        IncomingCallNavigationGuard.release(incomingCall.callId);
-        return;
-      }
-
-      // Re-check after the async gap: this user may have started a call of
-      // their own while membership was being verified.
-      if (IncomingCallNavigationGuard.isOutgoingGroupCallActive) {
-        IncomingCallNavigationGuard.release(incomingCall.callId);
-        return;
-      }
-
-      final pushed = navigatorKey.currentState?.push(
-        MaterialPageRoute(
-          builder: (_) => IncomingGroupCallScreen(call: incomingCall),
-        ),
-      );
-      if (pushed == null) {
-        IncomingCallNavigationGuard.release(incomingCall.callId);
-        return;
-      }
-      unawaited(
-        pushed.then(
-          (_) => IncomingCallNavigationGuard.release(incomingCall.callId),
-        ),
-      );
-    });
+            final pushed = navigatorKey.currentState?.push(
+              MaterialPageRoute(
+                builder: (_) => IncomingGroupCallScreen(call: incomingCall),
+              ),
+            );
+            if (pushed == null) {
+              IncomingCallNavigationGuard.release(incomingCall.callId);
+              return;
+            }
+            unawaited(
+              pushed.then(
+                (_) => IncomingCallNavigationGuard.release(incomingCall.callId),
+              ),
+            );
+          },
+          onError: (Object error, StackTrace stack) {
+            unawaited(
+              obs.recordError(
+                error,
+                stack,
+                category: ErrorCategory.realtime,
+                feature: 'group_calls',
+                operation: 'incoming_stream',
+                fatal: false,
+              ),
+            );
+          },
+        );
   }
 
   void _stopIncomingCallListener() {

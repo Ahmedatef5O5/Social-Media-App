@@ -6,6 +6,8 @@ import '../../../core/notifications/dispatchers/group_call_dispatcher.dart';
 import '../../../core/services/current_user_name_resolver.dart';
 import '../../../core/services/permissions/app_permissions_service.dart';
 import '../../../core/supabase/supabase_provider.dart';
+import '../../../core/observability/observability.dart';
+import '../../../core/observability/error_category.dart';
 import '../../../core/utilities/supabase_constants.dart';
 import '../../../core/widgets/calls/call_avatar_backdrop.dart';
 import '../../../core/widgets/calls/call_layout_metrics.dart';
@@ -141,20 +143,34 @@ class _IncomingGroupCallScreenState extends State<IncomingGroupCallScreen>
         .from(SupabaseConstants.groupMembers)
         .stream(primaryKey: ['id'])
         .eq(GroupMemberColumns.groupId, widget.call.groupId)
-        .listen((data) {
-          if (!mounted || _isAccepting) return;
-          final myRow = data.firstWhere(
-            (row) => row[GroupMemberColumns.userId] == myId,
-            orElse: () => <String, dynamic>{},
-          );
-          final isMember =
-              myRow.isNotEmpty &&
-              myRow[GroupMemberColumns.membershipStatus] == 'active';
-          if (!isMember) {
-            _cleanup();
-            if (Navigator.canPop(context)) Navigator.pop(context);
-          }
-        });
+        .listen(
+          (data) {
+            if (!mounted || _isAccepting) return;
+            final myRow = data.firstWhere(
+              (row) => row[GroupMemberColumns.userId] == myId,
+              orElse: () => <String, dynamic>{},
+            );
+            final isMember =
+                myRow.isNotEmpty &&
+                myRow[GroupMemberColumns.membershipStatus] == 'active';
+            if (!isMember) {
+              _cleanup();
+              if (Navigator.canPop(context)) Navigator.pop(context);
+            }
+          },
+          onError: (Object error, StackTrace stack) {
+            unawaited(
+              obs.recordError(
+                error,
+                stack,
+                category: ErrorCategory.realtime,
+                feature: 'group_calls',
+                operation: 'membership_stream',
+                fatal: false,
+              ),
+            );
+          },
+        );
   }
 
   Future<void> _acceptCall(BuildContext context) async {

@@ -3,9 +3,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/errors/supabase_error_mapper.dart';
 import '../../../../core/helpers/safe_emit_mixin.dart';
 import '../../../../core/supabase/supabase_provider.dart';
+import '../../../../core/observability/observability.dart';
+import '../../../../core/observability/error_category.dart';
 import '../../models/group_call_model.dart';
 import '../../services/group_call_signaling_service.dart';
-import '../../../group_chats/services/group_notification_dispatcher.dart';
 import 'group_call_state.dart';
 
 class GroupCallCubit extends Cubit<GroupCallState>
@@ -133,23 +134,37 @@ class GroupCallCubit extends Cubit<GroupCallState>
 
   void watchIncomingCalls(List<String> myGroupIds) {
     _incomingSub?.cancel();
-    _incomingSub = _service.incomingGroupCallsStream(_currentUserId).listen((
-      calls,
-    ) {
-      if (isClosed) return;
-      if (calls.isNotEmpty) {
-        final call = calls.first;
+    _incomingSub = _service
+        .incomingGroupCallsStream(_currentUserId)
+        .listen(
+          (calls) {
+            if (isClosed) return;
+            if (calls.isNotEmpty) {
+              final call = calls.first;
 
-        if (call.initiatorId == _currentUserId) return;
-        if (state is GroupCallActive ||
-            state is GroupCallRinging ||
-            state is GroupCallOutgoing) {
-          return;
-        }
+              if (call.initiatorId == _currentUserId) return;
+              if (state is GroupCallActive ||
+                  state is GroupCallRinging ||
+                  state is GroupCallOutgoing) {
+                return;
+              }
 
-        emit(GroupCallIncoming(call));
-      }
-    });
+              emit(GroupCallIncoming(call));
+            }
+          },
+          onError: (Object error, StackTrace stack) {
+            unawaited(
+              obs.recordError(
+                error,
+                stack,
+                category: ErrorCategory.realtime,
+                feature: 'group_calls',
+                operation: 'incoming_stream',
+                fatal: false,
+              ),
+            );
+          },
+        );
   }
 
   void _startRingTimeout(GroupCallModel call) {
@@ -161,16 +176,7 @@ class GroupCallCubit extends Cubit<GroupCallState>
         await _service.markAsMissed(call.callId);
         if (!isClosed) emit(GroupCallMissedByInitiator());
       }
-      unawaited(
-        GroupNotificationDispatcher.instance.notifyMissedCall(
-          groupId: call.groupId,
-          callerId: call.initiatorId,
-          callerName: call.initiatorName,
-          callerAvatar: call.groupAvatarUrl ?? '',
-          callId: call.callId,
-          callType: call.type == GroupCallType.video ? 'video' : 'audio',
-        ),
-      );
+      // markAsMissed sends the cancellation push and updates the call message.
     });
   }
 

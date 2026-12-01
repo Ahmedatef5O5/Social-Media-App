@@ -13,6 +13,14 @@ class NotificationChannelSetup {
         enableVibration: true,
       );
 
+  static const quietMessageChannel = AndroidNotificationChannel(
+    'chat_messages_quiet_v1',
+    'Messages during voice playback',
+    importance: Importance.high,
+    playSound: false,
+    enableVibration: false,
+  );
+
   static final AndroidNotificationChannel callChannel =
       AndroidNotificationChannel(
         'incoming_call_channel_v2',
@@ -61,6 +69,7 @@ class NotificationChannelSetup {
             >();
 
     await androidPlugin?.createNotificationChannel(messageChannel);
+    await androidPlugin?.createNotificationChannel(quietMessageChannel);
     await androidPlugin?.createNotificationChannel(callChannel);
     await androidPlugin?.createNotificationChannel(socialChannel);
     await androidPlugin?.createNotificationChannel(campaignChannel);
