@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:math' as math;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:social_media_app/features/single_chats/cubits/chats_cubit/chats_cubit.dart';
 import 'package:social_media_app/features/group_chats/cubits/group_list_cubit/group_list_cubit.dart';
@@ -229,66 +230,75 @@ class _ChatsViewState extends State<ChatsView>
                                   final headerColumn = Column(
                                     children: [
                                       const SizedBox(height: 12),
-                                      AnimatedSwitcher(
-                                        duration: const Duration(
-                                          milliseconds: 260,
-                                        ),
-                                        switchInCurve: Curves.easeOutCubic,
-                                        switchOutCurve: Curves.easeInCubic,
-                                        transitionBuilder: (child, animation) {
-                                          final slide = Tween<Offset>(
-                                            begin: const Offset(0, -0.2),
-                                            end: Offset.zero,
-                                          ).animate(animation);
-                                          return FadeTransition(
-                                            opacity: animation,
-                                            child: SlideTransition(
-                                              position: slide,
-                                              child: child,
+                                      if (selection.isSelecting)
+                                        ConversationsSelectionHeaderBar(
+                                          key: const ValueKey('selection_bar'),
+                                          selectedRefs: selection.selectedRefs,
+                                          onCancel:
+                                              () =>
+                                                  context
+                                                      .read<
+                                                        ConversationSelectionCubit
+                                                      >()
+                                                      .clear(),
+                                          onDelete:
+                                              () =>
+                                                  confirmAndDeleteConversations(
+                                                    context,
+                                                    selection.selectedRefs,
+                                                  ),
+                                        )
+                                      else
+                                        AnimatedSwitcher(
+                                          duration: const Duration(
+                                            milliseconds: 260,
+                                          ),
+                                          switchInCurve: Curves.easeOutCubic,
+                                          switchOutCurve: Curves.easeInCubic,
+                                          transitionBuilder: (
+                                            child,
+                                            animation,
+                                          ) {
+                                            final slide = Tween<Offset>(
+                                              begin: const Offset(0, -0.2),
+                                              end: Offset.zero,
+                                            ).animate(animation);
+                                            return FadeTransition(
+                                              opacity: animation,
+                                              child: SlideTransition(
+                                                position: slide,
+                                                child: child,
+                                              ),
+                                            );
+                                          },
+                                          child: MessagesHeaderSection(
+                                            key: const ValueKey(
+                                              'normal_header',
                                             ),
-                                          );
-                                        },
-                                        child:
-                                            selection.isSelecting
-                                                ? ConversationsSelectionHeaderBar(
-                                                  key: const ValueKey(
-                                                    'selection_bar',
-                                                  ),
-                                                  selectedRefs:
-                                                      selection.selectedRefs,
-                                                  onCancel:
-                                                      () =>
-                                                          context
-                                                              .read<
-                                                                ConversationSelectionCubit
-                                                              >()
-                                                              .clear(),
-                                                  onDelete:
-                                                      () =>
-                                                          confirmAndDeleteConversations(
-                                                            context,
-                                                            selection
-                                                                .selectedRefs,
-                                                          ),
-                                                )
-                                                : MessagesHeaderSection(
-                                                  key: const ValueKey(
-                                                    'normal_header',
-                                                  ),
-                                                  tabController: _tabController,
-                                                  isDark: isDark,
-                                                  primary: primary,
-                                                ),
+                                            tabController: _tabController,
+                                            isDark: isDark,
+                                            primary: primary,
+                                          ),
+                                        ),
+                                      SizedBox(
+                                        height: selection.isSelecting ? 6 : 10,
                                       ),
-                                      const SizedBox(height: 10),
                                     ],
                                   );
 
                                   if (selection.isSelecting) {
+                                    // 12 top + 6 bottom + 8 bar padding + 2 border.
+                                    // The action icons are 39px; larger text can
+                                    // increase the row height with accessibility scaling.
+                                    final countHeight =
+                                        MediaQuery.textScalerOf(
+                                          context,
+                                        ).scale(20) *
+                                        1.2;
                                     return SliverPersistentHeader(
                                       pinned: true,
                                       delegate: _PinnedChatsHeaderDelegate(
-                                        height: 100,
+                                        height: 28 + math.max(39, countHeight),
                                         child: headerColumn,
                                       ),
                                     );
@@ -352,14 +362,7 @@ class _PinnedChatsHeaderDelegate extends SliverPersistentHeaderDelegate {
   ) {
     return Material(
       color: Theme.of(context).scaffoldBackgroundColor,
-      child: ClipRect(
-        child: OverflowBox(
-          alignment: Alignment.topCenter,
-          minHeight: 0,
-          maxHeight: double.infinity,
-          child: child,
-        ),
-      ),
+      child: child,
     );
   }
 

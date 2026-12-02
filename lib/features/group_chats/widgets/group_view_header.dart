@@ -17,6 +17,7 @@ class GroupViewHeader extends StatelessWidget {
   final double topInset;
   final VoidCallback? onEditCover;
   final VoidCallback? onEditAvatar;
+  final VoidCallback? onOpenAvatar;
   final VoidCallback? onOpenCover;
 
   const GroupViewHeader({
@@ -28,6 +29,7 @@ class GroupViewHeader extends StatelessWidget {
     this.isUploadingAvatar = false,
     this.onEditCover,
     this.onEditAvatar,
+    this.onOpenAvatar,
     this.onOpenCover,
   });
 
@@ -141,37 +143,41 @@ class GroupViewHeader extends StatelessWidget {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(3.5),
-                      decoration: BoxDecoration(
-                        color: theme.scaffoldBackgroundColor,
-                        borderRadius: BorderRadius.circular(26),
-                        border: Border.all(
-                          color: theme.primaryColor.withValues(alpha: 0.85),
-                          width: 2.2,
-                        ),
-                      ),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          GroupSquareAvatar(
-                            url: profile.avatarUrl,
-                            size: avatarSize - 15,
-                            radius: 20,
+                    GestureDetector(
+                      onTap: onOpenAvatar,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: theme.scaffoldBackgroundColor,
+                          borderRadius: BorderRadius.circular(26),
+                          border: Border.all(
+                            color: theme.primaryColor.withValues(alpha: 0.85),
+                            width: 2.2,
                           ),
-                          if (isUploadingAvatar)
-                            const SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            GroupSquareAvatar(
+                              url: profile.avatarUrl,
+                              size: avatarSize - 8,
+                              radius: 23.8,
                             ),
-                        ],
+                            if (isUploadingAvatar)
+                              const SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                     if (onEditAvatar != null)
                       PositionedDirectional(
-                        bottom: -2,
-                        end: -2,
+                        bottom: -9,
+                        end: -9,
                         child: GestureDetector(
                           onTap: isUploadingAvatar ? null : onEditAvatar,
                           child: Container(

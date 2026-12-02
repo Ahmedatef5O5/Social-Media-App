@@ -1,4 +1,6 @@
-import 'package:audioplayers/audioplayers.dart';
+import '../../../core/cache/repository/media_cache_repository.dart';
+import '../../../core/chat_shared/controllers/voice_listen_store.dart';
+import '../../../core/chat_shared/controllers/voice_playback_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:gap/gap.dart';
@@ -34,21 +36,28 @@ class GroupMessagesList extends StatefulWidget {
 }
 
 class _GroupMessagesListState extends State<GroupMessagesList> {
-  static final AudioPlayer _audioPlayer = AudioPlayer();
   static String? _lastPlayedMessageId;
+  late final String _voiceScope;
+
+  @override
+  void initState() {
+    super.initState();
+    _voiceScope =
+        'group:${SupabaseProvider.id}:${context.read<GroupDetailsCubit>().group.id}';
+    VoiceListenStore.instance.init(SupabaseProvider.id);
+  }
+
+  @override
+  void dispose() {
+    VoicePlaybackController.instance.clearSequence(_voiceScope);
+    super.dispose();
+  }
 
   int _lastMessageCount = 0;
   bool _wasSyncConfirmed = false;
 
-  Future<void> _playNotificationSound() async {
-    try {
-      await _audioPlayer.play(
-        AssetSource('sounds/universfield-new-notification-07-210334.mp3'),
-      );
-    } catch (e) {
-      debugPrint('[GroupChat] Error playing sound: $e');
-    }
-  }
+  Future<void> _playNotificationSound() =>
+      VoicePlaybackController.instance.messageTone();
 
   void _handleNewMessages(BuildContext context, GroupDetailsState state) {
     if (state is! GroupDetailsLoaded || state.messages.isEmpty) return;
@@ -125,6 +134,31 @@ class _GroupMessagesListState extends State<GroupMessagesList> {
               final isMember =
                   state is GroupDetailsLoaded ? state.isMember : cubit.isMember;
 
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                VoicePlaybackController.instance.configureSequence(
+                  scope: _voiceScope,
+                  newestFirst: [
+                    for (final m in messages)
+                      VoiceQueueItem(
+                        m.clientMessageId ?? m.id,
+                        m.id,
+                        m.messageType == 'voice' ? (m.voiceUrl ?? '') : '',
+                      ),
+                  ],
+                  cache: context.read<MediaCacheRepository>(),
+                  mayAdvance:
+                      () =>
+                          mounted &&
+                          ModalRoute.of(context)?.isCurrent == true &&
+                          WidgetsBinding.instance.lifecycleState ==
+                              AppLifecycleState.resumed,
+                  onVoiceStarted: (id) {
+                    VoiceListenStore.instance.markHeard(id);
+                  },
+                );
+              });
+
               if (messages.isEmpty) {
                 if (!cubit.hasConfirmedInitialLoad) {
                   return const ChatLoadingSkeleton();
@@ -134,25 +168,30 @@ class _GroupMessagesListState extends State<GroupMessagesList> {
 
               return Stack(
                 children: [
-                  ScrollablePositionedList.separated(
-                    reverse: true,
-                    itemScrollController: widget.scrollController,
-                    itemPositionsListener: widget.positionsListener,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
+                  NotificationListener<ScrollStartNotification>(
+                    onNotification: (_) {
+                      VoicePlaybackController.instance.cancelSequence();
+                      return false;
+                    },
+                    child: ScrollablePositionedList.separated(
+                      reverse: true,
+                      itemScrollController: widget.scrollController,
+                      itemPositionsListener: widget.positionsListener,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      itemCount: messages.length,
+                      itemBuilder:
+                          (_, index) => GroupMessageItemBuilder(
+                            index: index,
+                            messages: messages,
+                            itemScrollController: widget.scrollController,
+                            isMember: isMember,
+                          ),
+                      separatorBuilder: (_, __) => const Gap(4),
                     ),
-                    itemCount: messages.length,
-                    itemBuilder:
-                        (_, index) => GroupMessageItemBuilder(
-                          index: index,
-                          messages: messages,
-                          itemScrollController: widget.scrollController,
-                          isMember: isMember,
-                        ),
-                    separatorBuilder: (_, __) => const Gap(4),
                   ),
-
                   Positioned(
                     bottom: 10,
                     left: 14,

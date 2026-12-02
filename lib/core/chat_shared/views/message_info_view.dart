@@ -894,7 +894,10 @@ class _MessageInfoViewState extends State<MessageInfoView> {
                 ? SizedBox(
                   width: 140,
                   height: 140,
-                  child: StickerMessageBubble(url: args.imageUrl!),
+                  child: StickerMessageBubble(
+                    url: args.imageUrl!,
+                    instanceId: 'info-${args.messageId}',
+                  ),
                 )
                 : const SizedBox.shrink();
         break;

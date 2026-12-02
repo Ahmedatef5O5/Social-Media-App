@@ -14,6 +14,7 @@ import '../../../core/helpers/formatted_date.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/supabase/supabase_provider.dart';
 import '../helpers/last_message_group_preview.dart';
+import 'group_tile_event_preview.dart';
 import '../models/group_model.dart';
 import 'presence_animated_subtitle.dart';
 import 'package:social_media_app/core/localization/l10n_extension.dart';
@@ -256,6 +257,15 @@ class GroupTileItem extends StatelessWidget {
                               ),
                         ),
                       ],
+                    );
+                  }
+
+                  if (group.lastMessageType == 'system_event') {
+                    return GroupTileEventPreview(
+                      key: ValueKey('${group.id}_${group.lastMessageAt}'),
+                      group: group,
+                      currentUserId: currentUserId,
+                      style: textStyle,
                     );
                   }
 

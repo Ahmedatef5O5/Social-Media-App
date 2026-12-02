@@ -68,9 +68,26 @@ mixin GroupSelectionMixin on Cubit<GroupDetailsState> {
     final messages = selectedMessages;
     if (messages.isEmpty) return;
     clearSelection();
+    final pending =
+        messages
+            .where(
+              (m) => m.clientMessageId != null && m.id == m.clientMessageId,
+            )
+            .toList();
+    for (final m in pending) {
+      cancelUpload(m.id);
+    }
+    final confirmed = messages.where((m) => !pending.contains(m)).toList();
+    if (confirmed.isEmpty) return;
+    for (final m in confirmed) {
+      final cid = m.clientMessageId;
+      if (cid != null) {
+        (this as GroupDetailsCubit).discardConfirmedOutgoing(cid);
+      }
+    }
     try {
       await _services.deleteGroupMessagesForMe(
-        messages: messages,
+        messages: confirmed,
         currentUserId: currentUserId,
       );
     } catch (e) {
@@ -94,9 +111,19 @@ mixin GroupSelectionMixin on Cubit<GroupDetailsState> {
         selected.where(isStillSending).map((m) => m.id).toList();
     final realIds =
         selected.where((m) => !isStillSending(m)).map((m) => m.id).toList();
+    for (final m in selected.where((m) => !isStillSending(m))) {
+      final cid = m.clientMessageId;
+      if (cid != null) {
+        (this as GroupDetailsCubit).discardConfirmedOutgoing(cid);
+      }
+    }
 
     var updated = cachedMessages;
     for (final id in selectedSet) {
+      if ((this as GroupDetailsCubit).outgoingPhaseFor(id) ==
+          OutgoingPhase.committing) {
+        continue;
+      }
       updated = GroupDetailsCubit._reconciler.removeById(updated, id);
     }
     cachedMessages = updated;

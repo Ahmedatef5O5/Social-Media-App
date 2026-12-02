@@ -67,9 +67,26 @@ mixin ChatSelectionMixin on Cubit<ChatDetailsState> {
     final messages = selectedMessages;
     if (messages.isEmpty) return;
     clearSelection();
+    final pending =
+        messages
+            .where(
+              (m) => m.clientMessageId != null && m.id == m.clientMessageId,
+            )
+            .toList();
+    for (final m in pending) {
+      cancelUpload(m.id);
+    }
+    final confirmed = messages.where((m) => !pending.contains(m)).toList();
+    if (confirmed.isEmpty) return;
+    for (final m in confirmed) {
+      final cid = m.clientMessageId;
+      if (cid != null) {
+        (this as ChatDetailsCubit).discardConfirmedOutgoing(cid);
+      }
+    }
     try {
       await _chatServices.deleteMessagesForMe(
-        messages: messages,
+        messages: confirmed,
         currentUserId: currentUserId,
       );
       unawaited(chatsCubit?.getChats(isRefresh: true, silent: true));
@@ -94,9 +111,19 @@ mixin ChatSelectionMixin on Cubit<ChatDetailsState> {
         selected.where(isStillSending).map((m) => m.id).toList();
     final realIds =
         selected.where((m) => !isStillSending(m)).map((m) => m.id).toList();
+    for (final m in selected.where((m) => !isStillSending(m))) {
+      final cid = m.clientMessageId;
+      if (cid != null) {
+        (this as ChatDetailsCubit).discardConfirmedOutgoing(cid);
+      }
+    }
 
     var updated = cachedMessages;
     for (final m in selected) {
+      if ((this as ChatDetailsCubit).outgoingPhaseFor(m.id) ==
+          OutgoingPhase.committing) {
+        continue;
+      }
       updated = ChatDetailsCubit._reconciler.applyRemoval(
         updated,
         id: m.id,

@@ -197,10 +197,14 @@ class MessageReactionPreviewHelper {
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              '$actor تفاعل بـ $emoji على ',
-              style: style,
-              textDirection: TextDirection.rtl,
+            Flexible(
+              child: Text(
+                '$actor تفاعل بـ $emoji على ',
+                style: style,
+                textDirection: TextDirection.rtl,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             Flexible(
               child: buildDirectionalFilePreview(
@@ -245,10 +249,14 @@ class MessageReactionPreviewHelper {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            '$actor reacted with $emoji to ',
-            style: style,
-            textDirection: TextDirection.ltr,
+          Flexible(
+            child: Text(
+              '$actor reacted with $emoji to ',
+              style: style,
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
           Flexible(
             child: buildDirectionalFilePreview(

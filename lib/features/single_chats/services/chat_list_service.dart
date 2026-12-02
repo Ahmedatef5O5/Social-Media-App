@@ -6,7 +6,7 @@ import '../../../core/chat_shared/helpers/message_reaction_preview_helper.dart';
 import '../../../core/helpers/chat_helper.dart';
 import '../../../core/observability/realtime_diagnostics.dart';
 import '../../../core/services/network_status_service.dart';
-import '../../../core/presence/services/presence_service.dart';
+import '../../../core/presence/services/presence_snapshot_service.dart';
 import '../../../core/supabase/supabase_provider.dart';
 import '../../../core/utilities/supabase_constants.dart';
 import '../models/chat_user_model.dart';
@@ -85,21 +85,13 @@ class ChatListService {
       if (chats.isEmpty) return chats;
 
       final userIds = chats.map((c) => c.id).toList();
-      final presenceRows = await _supabase
-          .from(SupabaseConstants.userPresence)
-          .select('user_id, is_online, updated_at')
-          .inFilter('user_id', userIds);
+      final presenceRows = await PresenceSnapshotService(
+        _supabase,
+      ).fetch(userIds);
 
       final onlineSet = <String>{
-        for (final row in presenceRows as List)
-          if (PresenceService.isConsideredOnline(
-            isOnline: row[PresenceColumns.isOnline] as bool? ?? false,
-            updatedAt:
-                row[PresenceColumns.updatedAt] != null
-                    ? DateTime.parse(row[PresenceColumns.updatedAt].toString())
-                    : null,
-          ))
-            row['user_id'] as String,
+        for (final row in presenceRows)
+          if (row.isEffectivelyOnline) row.userId,
       };
 
       var enrichedChats =
@@ -353,7 +345,11 @@ class ChatListService {
                 final isNormalClose =
                     error is RealtimeCloseEvent &&
                     (error.code == 1000 || error.code == 1001);
-                if (!isNormalClose) {
+                final shouldReport =
+                    !isNormalClose &&
+                    (status == RealtimeSubscribeStatus.channelError ||
+                        retryAttempt >= 3);
+                if (shouldReport) {
                   RealtimeDiagnostics.instance.onChannelError(
                     topic,
                     error ?? status,

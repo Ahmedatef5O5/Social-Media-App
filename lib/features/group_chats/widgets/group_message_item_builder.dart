@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../../../core/helpers/formatted_date.dart';
 import '../../../core/messaging/message_reconciler.dart';
+import '../../../core/messaging/outgoing_status.dart';
 import '../../../core/supabase/supabase_provider.dart';
 import '../../single_chats/helpers/chat_date_separator_helper.dart';
 import '../../single_chats/widgets/date_separator_glassmorphism_widget.dart';
@@ -59,6 +60,7 @@ class GroupMessageItemBuilder extends StatelessWidget {
             ),
           GroupSystemEventSeparator(
             text: GroupSystemEventTextBuilder.build(
+              context: context,
               message: msg,
               currentUserId: SupabaseProvider.id,
             ),
@@ -113,6 +115,16 @@ class GroupMessageItemBuilder extends StatelessWidget {
           itemScrollController: itemScrollController,
           showAvatar: showAvatar,
         ),
+        if (msg.clientMessageId != null)
+          OutgoingStatus(
+            phase: context.read<GroupDetailsCubit>().outgoingPhaseFor(
+              msg.clientMessageId!,
+            ),
+            onRetry:
+                () => context.read<GroupDetailsCubit>().retryMessage(
+                  msg.clientMessageId!,
+                ),
+          ),
       ],
     );
   }

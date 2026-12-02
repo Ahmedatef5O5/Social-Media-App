@@ -186,6 +186,11 @@ class _MediaPreviewScreenState extends State<MediaPreviewScreen> {
         appBar: AppBar(
           backgroundColor: AppColors.black,
           iconTheme: const IconThemeData(color: AppColors.white),
+          leading: IconButton(
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+            onPressed: () => Navigator.maybePop(context),
+          ),
           actions: [
             IconButton(
               tooltip:
@@ -197,6 +202,7 @@ class _MediaPreviewScreenState extends State<MediaPreviewScreen> {
                     ? Icons.content_cut_rounded
                     : Icons.edit_rounded,
                 color: AppColors.white,
+                size: 20,
               ),
               onPressed: _editMedia,
             ),
@@ -326,25 +332,26 @@ class _MediaPreviewScreenState extends State<MediaPreviewScreen> {
                             minWidth: 0,
                             minHeight: 0,
                           ),
-                          suffixIcon: Padding(
-                            padding: const EdgeInsetsDirectional.only(end: 12),
-                            child: AiActionIcon(
-                              controller: _captionController,
-                              surface: AiSurfaceType.chatMessage,
-                              actionContext: AiActionContext.mediaCaption,
-                              generationAction:
-                                  AiActionType.autocompleteCaption,
-                              hasMediaAttached: true,
-                              targetMediaType:
-                                  widget.type == 'image'
-                                      ? AiTargetMediaType.image
-                                      : AiTargetMediaType.video,
-                              imageBytesProvider:
-                                  widget.type == 'image'
-                                      ? () => _file.readAsBytes()
-                                      : null,
-                            ),
-                          ),
+                          suffixIcon:
+                              widget.type == 'image'
+                                  ? Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                      end: 12,
+                                    ),
+                                    child: AiActionIcon(
+                                      controller: _captionController,
+                                      surface: AiSurfaceType.chatMessage,
+                                      actionContext:
+                                          AiActionContext.mediaCaption,
+                                      generationAction:
+                                          AiActionType.autocompleteCaption,
+                                      hasMediaAttached: true,
+                                      targetMediaType: AiTargetMediaType.image,
+                                      imageBytesProvider:
+                                          () => _file.readAsBytes(),
+                                    ),
+                                  )
+                                  : null,
                         ),
                       ),
                     ),

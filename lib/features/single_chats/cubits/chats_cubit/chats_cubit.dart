@@ -14,7 +14,6 @@ import '../../../../core/presence/models/chat_action_type.dart';
 import '../../../../core/supabase/supabase_provider.dart';
 import '../../../../core/utilities/supabase_constants.dart';
 import '../../../auth/handlers/auth_exception_handler.dart';
-import '../../../settings/repository/settings_repository.dart';
 import '../../helpers/chat_clear_store.dart';
 part 'chats_state.dart';
 
@@ -157,14 +156,6 @@ class ChatsCubit extends Cubit<ChatsState>
       }
     }
 
-    if (!SettingsRepository.instance.readReceipts) {
-      if (watermark != null &&
-          serverChat.lastMessageTime != null &&
-          !serverChat.lastMessageTime!.isAfter(watermark)) {
-        return 0;
-      }
-    }
-
     return serverChat.unreadCount;
   }
 
@@ -235,7 +226,11 @@ class ChatsCubit extends Cubit<ChatsState>
                 final isNormalClose =
                     error is RealtimeCloseEvent &&
                     (error.code == 1000 || error.code == 1001);
-                if (!isNormalClose) {
+                final shouldReport =
+                    !isNormalClose &&
+                    (status == RealtimeSubscribeStatus.channelError ||
+                        retryAttempt >= 3);
+                if (shouldReport) {
                   RealtimeDiagnostics.instance.onChannelError(
                     topic,
                     error ?? status,

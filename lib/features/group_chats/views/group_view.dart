@@ -8,6 +8,7 @@ import 'package:shimmer/shimmer.dart';
 import 'package:social_media_app/core/localization/l10n_extension.dart';
 import '../../../core/chat_shared/cubits/shared_media_cubit/shared_media_cubit.dart';
 import '../../../core/chat_shared/services/shared_media_data_source.dart';
+import '../../../core/constants/app_images.dart';
 import '../../../core/design/components/app_bottom_sheet.dart';
 import '../../../core/errors/supabase_error_mapper.dart';
 import '../../../core/media_editor/media_editor_service.dart';
@@ -372,6 +373,35 @@ class _GroupViewBodyState extends State<_GroupViewBody>
                                     p.hasAdminPrivileges
                                         ? () => _changeAvatar(p)
                                         : null,
+                                onOpenAvatar: () {
+                                  final avatarUrl = p.avatarUrl;
+                                  final hasAvatar =
+                                      avatarUrl != null && avatarUrl.isNotEmpty;
+                                  Navigator.of(context).pushNamed(
+                                    AppRoutes.fullScreenImageViewRoute,
+                                    arguments: {
+                                      'url':
+                                          hasAvatar
+                                              ? avatarUrl
+                                              : AppImages.defaultGroupImg,
+                                      'isAsset': !hasAvatar,
+                                      'tag': 'group-${p.id}-avatar',
+                                    },
+                                  );
+                                },
+                                onOpenCover: () {
+                                  final coverUrl = p.coverUrl;
+                                  if (coverUrl == null || coverUrl.isEmpty) {
+                                    return;
+                                  }
+                                  Navigator.of(context).pushNamed(
+                                    AppRoutes.fullScreenImageViewRoute,
+                                    arguments: {
+                                      'url': coverUrl,
+                                      'tag': 'group-${p.id}-cover',
+                                    },
+                                  );
+                                },
                               ),
                               GroupQuickActions(
                                 profile: p,
