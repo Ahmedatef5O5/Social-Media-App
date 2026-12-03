@@ -14,6 +14,7 @@ class CreatePostInputField extends StatelessWidget {
   final bool _hasText;
   final FocusNode focusNode;
   final bool hasMediaAttached;
+  final bool showAiSuggestion;
   final AiTargetMediaType targetMediaType;
   final Future<Uint8List?> Function()? imageBytesProvider;
   final List<String>? restrictSuggestionsToUserIds;
@@ -25,6 +26,7 @@ class CreatePostInputField extends StatelessWidget {
     required bool hasText,
     required this.focusNode,
     this.hasMediaAttached = false,
+    this.showAiSuggestion = true,
     this.targetMediaType = AiTargetMediaType.none,
     this.imageBytesProvider,
     this.restrictSuggestionsToUserIds,
@@ -93,15 +95,18 @@ class CreatePostInputField extends StatelessWidget {
       border: InputBorder.none,
       focusedBorder: InputBorder.none,
       contentPadding: EdgeInsets.zero,
-      trailingIcon: AiActionIcon(
-        controller: _textEditingController,
-        surface: AiSurfaceType.post,
-        generationAction: AiActionType.autocompleteCaption,
-        actionContext: AiActionContext.postCreation,
-        hasMediaAttached: hasMediaAttached,
-        targetMediaType: targetMediaType,
-        imageBytesProvider: imageBytesProvider,
-      ),
+      trailingIcon:
+          showAiSuggestion
+              ? AiActionIcon(
+                controller: _textEditingController,
+                surface: AiSurfaceType.post,
+                generationAction: AiActionType.autocompleteCaption,
+                actionContext: AiActionContext.postCreation,
+                hasMediaAttached: hasMediaAttached,
+                targetMediaType: targetMediaType,
+                imageBytesProvider: imageBytesProvider,
+              )
+              : null,
     );
   }
 }

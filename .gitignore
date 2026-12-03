@@ -33,9 +33,22 @@ migrate_working_dir/
 .env.*
 !.env.example
 
-scripts/
+scripts/*
+!scripts/shorebird-stable.mjs
+!scripts/shorebird-stable.test.mjs
+!scripts/shorebird-stable.README.md
+!scripts/cloudinary-migration/
+scripts/cloudinary-migration/*
+!scripts/cloudinary-migration/sync_sticker_pack_from_cloudinary.js
+!scripts/cloudinary-migration/sync_sticker_pack_from_cloudinary.test.js
+.shorebird-patches/
 
-supabase/
+supabase/*
+!supabase/migrations/
+supabase/migrations/*
+!supabase/migrations/20261128000000_group_membership_and_invites.sql
+!supabase/migrations/20261129142636_sticker_video_audio.sql
+!supabase/migrations/20261130003142_server_authoritative_presence.sql
 
 .repomix/
 master_code.txt

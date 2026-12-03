@@ -1,4 +1,3 @@
-import '../../../core/presence/services/presence_service.dart';
 import '../../single_chats/models/chat_user_model.dart';
 
 class StoryViewerModel {
@@ -21,11 +20,6 @@ class StoryViewerModel {
   });
 
   bool get hasReacted => reaction != null && reaction!.isNotEmpty;
-
-  bool get isActuallyOnline => PresenceService.isConsideredOnline(
-    isOnline: isOnline,
-    updatedAt: lastSeen,
-  );
 
   factory StoryViewerModel.fromMap(Map<String, dynamic> map) {
     return StoryViewerModel(

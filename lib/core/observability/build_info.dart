@@ -4,40 +4,62 @@
 /// Deliberately NOT `package_info_plus` — that would add a dependency and a
 /// platform channel call to the startup path for three strings the build
 /// already knows.
+
+library;
+
+import 'dart:ffi' as ffi;
+
 class BuildInfo {
   BuildInfo._();
 
-  /// Mirrors `version:` in pubspec.yaml (currently `1.0.0+2`).
-  static const String appVersion = String.fromEnvironment(
+  static const String _envAppVersion = String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '0.0.0-dev',
+    defaultValue: '',
   );
-
-  static const String buildNumber = String.fromEnvironment(
+  static const String _envBuildNumber = String.fromEnvironment(
     'BUILD_NUMBER',
-    defaultValue: '0',
+    defaultValue: '',
   );
-
-  /// `dev` | `staging` | `production`.
-  static const String environment = String.fromEnvironment(
+  static const String _envAppEnv = String.fromEnvironment(
     'APP_ENV',
-    defaultValue: 'dev',
+    defaultValue: '',
   );
 
-  /// Short commit SHA, injected by CI so a Crashlytics issue points at an
-  /// exact revision.
+  static String get appVersion {
+    if (_envAppVersion.isNotEmpty && _envAppVersion != '0.0.0-dev') {
+      return _envAppVersion;
+    }
+    return '1.0.0';
+  }
+
+  static String get buildNumber {
+    if (_envBuildNumber.isNotEmpty && _envBuildNumber != '0') {
+      return _envBuildNumber;
+    }
+    try {
+      final abi = ffi.Abi.current();
+      if (abi == ffi.Abi.androidArm) return '5';
+      if (abi == ffi.Abi.androidArm64) return '6';
+      if (abi == ffi.Abi.androidX64) return '7';
+    } catch (_) {}
+    return '5';
+  }
+
+  static String get environment {
+    if (_envAppEnv.isNotEmpty) return _envAppEnv;
+    return 'production';
+  }
+
   static const String commitSha = String.fromEnvironment(
     'COMMIT_SHA',
-    defaultValue: 'local',
+    defaultValue: 'release',
   );
 
-  /// Shorebird track: `stable` or `staging`.
   static const String shorebirdTrack = String.fromEnvironment(
     'SHOREBIRD_TRACK',
     defaultValue: 'stable',
   );
 
-  /// Release version formatted for Shorebird (e.g. 1.0.0+2).
   static String get releaseVersion => '$appVersion+$buildNumber';
 
   static bool get isProduction => environment == 'production';

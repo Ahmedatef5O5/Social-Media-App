@@ -359,6 +359,8 @@ class _CreatePostViewState extends State<CreatePostView> {
                                 hasMediaAttached:
                                     postsCubit.selectedImage != null ||
                                     postsCubit.selectedVideo != null,
+                                showAiSuggestion:
+                                    postsCubit.selectedVideo == null,
                                 targetMediaType:
                                     postsCubit.selectedImage != null
                                         ? AiTargetMediaType.image
